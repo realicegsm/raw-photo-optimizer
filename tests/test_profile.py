@@ -1,3 +1,4 @@
+import csv
 import shutil
 import sys
 from pathlib import Path
@@ -6,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from optimize_profile import determine_lens_profile, optimize_pp3
-from process_raw import optimize_profile
+from process_raw import optimize_profile, write_report
 
 
 TEMPLATE_PROFILE = ROOT / "templates" / "OpenClaw_a6100_Adobe.pp3"
@@ -259,3 +260,134 @@ def test_color_mode_omits_black_and_white_parameters_from_report(tmp_path):
 
     assert decision_values["black_and_white_mode"] == ""
     assert decision_values["black_and_white_parameters"] == ""
+    assert decision_values["vibrance_strength"] == 50
+    assert decision_values["saturation_strength"] == 10
+
+    report_path = tmp_path / "report.csv"
+    write_report(report_path, [{"file_id": "color", **decision_values}])
+    with report_path.open("r", encoding="utf-8", newline="") as report_file:
+        report_row = next(csv.DictReader(report_file))
+    assert report_row["vibrance_strength"] == "50"
+    assert report_row["saturation_strength"] == "10"
+
+
+def test_profile_uses_calibrated_vibrance_and_conditional_highlight_recovery(tmp_path):
+    params = {
+        "comp_val": "0",
+        "drc_val": "0",
+        "camera_model": "ILCE-6100",
+        "lens_model": "",
+        "over_pct": 0.0,
+        "under_pct": 0.0,
+        "iso": 100,
+        "dr_ev": None,
+        "mean_green": 0.15,
+    }
+
+    profile = tmp_path / "profile.pp3"
+    applied = optimize_pp3(TEMPLATE_PROFILE, profile, params)
+    assert read_section_values(profile, "Vibrance")["Pastels"] == "50"
+    assert read_section_values(profile, "Vibrance")["Saturated"] == "50"
+    assert read_section_values(profile, "Exposure")["Contrast"] == "10"
+    assert read_section_values(profile, "Exposure")["Saturation"] == "10"
+    assert read_section_values(profile, "White Balance") == read_section_values(
+        TEMPLATE_PROFILE, "White Balance"
+    )
+    assert read_section_values(profile, "HLRecovery")["Enabled"] == "false"
+    assert applied["vibrance_strength"] == 50
+    assert applied["saturation_strength"] == 10
+
+    highlight_profile = tmp_path / "highlight_profile.pp3"
+    optimize_pp3(
+        TEMPLATE_PROFILE,
+        highlight_profile,
+        {**params, "over_pct": 0.01},
+    )
+    highlight_recovery = read_section_values(highlight_profile, "HLRecovery")
+    assert highlight_recovery["Enabled"] == "true"
+    assert highlight_recovery["Method"] == "Coloropp"
+
+
+def test_auto_profile_uses_conservative_drc_and_exposure_adjustments(tmp_path):
+    raw_path = tmp_path / "DSC00001.ARW"
+    _, decisions, applied = optimize_profile(
+        raw_path,
+        "DSC00001",
+        {
+            "estimated_shift_ev": 0.8,
+            "overexposed_pct": 0.0,
+            "underexposed_pct": 10.0,
+            "dynamic_range_ev": 16.0,
+            "mean_green": 0.08,
+        },
+        "ILCE-6100",
+        "",
+        100,
+        keep=True,
+    )
+
+    profile = Path(f"{raw_path}.pp3")
+    exposure = read_section_values(profile, "Exposure")
+    drc = read_section_values(profile, "FattalToneMapping")
+
+    assert applied["exposure_compensation_ev"] == 0.65
+    assert applied["drc_amount"] == 15
+    assert applied["exposure_contrast"] == 10
+    assert applied["saturation_strength"] == 20
+    assert exposure["Compensation"] == "0.65"
+    assert exposure["Contrast"] == "10"
+    assert exposure["Saturation"] == "20"
+    assert drc["Amount"] == "15"
+    assert "Saturation=20" in decisions
+
+
+def test_base_contrast_is_applied_when_drc_is_disabled(tmp_path):
+    raw_path = tmp_path / "DSC00002.ARW"
+    _, _, applied = optimize_profile(
+        raw_path,
+        "DSC00002",
+        {
+            "estimated_shift_ev": -0.1,
+            "overexposed_pct": 0.0,
+            "underexposed_pct": 0.0,
+            "dynamic_range_ev": 5.0,
+            "mean_green": 0.15,
+        },
+        "ILCE-6100",
+        "",
+        100,
+        keep=True,
+    )
+
+    exposure = read_section_values(Path(f"{raw_path}.pp3"), "Exposure")
+
+    assert applied["drc_amount"] == 0
+    assert applied["exposure_contrast"] == 10
+    assert applied["low_dr_contrast_enabled"] is True
+    assert exposure["Contrast"] == "10"
+
+
+def test_fallback_drc_uses_conservative_amount_tier(tmp_path):
+    raw_path = tmp_path / "DSC00003.ARW"
+    _, _, applied = optimize_profile(
+        raw_path,
+        "DSC00003",
+        {
+            "estimated_shift_ev": None,
+            "overexposed_pct": 6.0,
+            "underexposed_pct": 0.0,
+            "dynamic_range_ev": None,
+            "mean_green": 0.15,
+        },
+        "ILCE-6100",
+        "",
+        100,
+        keep=True,
+    )
+
+    drc = read_section_values(
+        Path(f"{raw_path}.pp3"), "FattalToneMapping"
+    )
+
+    assert applied["drc_amount"] == 15
+    assert drc["Amount"] == "15"

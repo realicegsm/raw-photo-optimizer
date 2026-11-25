@@ -5,6 +5,19 @@ from pathlib import Path
 import numpy as np
 import rawpy
 
+
+def _dynamic_range_stats(raw_norm, clip_threshold):
+    valid_values = raw_norm[
+        np.isfinite(raw_norm) & (raw_norm > 0.0) & (raw_norm < clip_threshold)
+    ]
+    if valid_values.size == 0:
+        raise ValueError("No positive, unclipped RAW pixels available for dynamic-range estimation")
+
+    p_low, p_high = np.percentile(valid_values, (0.1, 99.9))
+    dynamic_range_ev = math.log2(p_high / p_low)
+    return float(p_low), float(p_high), float(dynamic_range_ev)
+
+
 def get_exif_data(file_path):
     """Extracts basic EXIF metadata using exiftool."""
     try:
@@ -51,11 +64,8 @@ def get_sensor_exposure_stats(file_path):
         clipped_pixels = np.count_nonzero(raw_norm >= clip_threshold)
         clip_percent = float(clipped_pixels / raw_norm.size * 100.0)
 
-        # 5. Dynamic Range via percentiles
-        p_low = float(np.percentile(raw_norm, 0.1))
-        p_high = float(np.percentile(raw_norm, 99.9))
-        eps = 1e-6
-        dynamic_range_ev = float(math.log2((p_high + eps) / (p_low + eps)))
+        # 5. Exclude black-level and saturated pixels from the scene DR estimate.
+        p_low, p_high, dynamic_range_ev = _dynamic_range_stats(raw_norm, clip_threshold)
 
         # 6. Green channel analysis (G1 and G2)
         green_mask = np.zeros(raw_norm.shape, dtype=bool)

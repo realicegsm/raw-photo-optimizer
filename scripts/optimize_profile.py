@@ -19,26 +19,27 @@ CONFIG = {
     "exposure": {
         "ev_clamp_min": -1.2,           # Minimum exposure shift (protects from over-darkening)
         "ev_clamp_max": 0.9,            # Maximum exposure shift (protects from blowing highlights)
+        "positive_shift_reduction_ev": 0.15,
+    },
+    "contrast": {
+        "base_amount": 10,
     },
     "drc": {
         # Thresholds are ratios of measured scene DR to the sensor's *actual* PDR
         # ceiling at the shot's ISO (see pdr_curve.py — measured PhotonsToPhotos
-        # data for the ILCE-6100).
+        # data for the ILCE-6100). This ratio is an imperfect scene classifier,
+        # so keep the resulting tone compression conservative.
         #
-        # IMPORTANT CONTEXT: these Amount tiers were originally calibrated while
-        # the tool was silently a no-op — earlier code wrote the pp3 section
-        # under the name "[Dynamic Range Compression]", which this RT version
-        # does not read (it expects "[FattalToneMapping]"). So none of this had
-        # ever actually been visually validated until the section name was
-        # fixed. The first real run showed the tiers were too strong (flat,
-        # over-darkened, especially DSC02348) — values below are roughly halved
-        # from the original blind guess as a more conservative starting point.
+        # Recent comparison of 58 manual profiles found DRC enabled in 25;
+        # only one enabled manual profile used Amount=25. Reduce the upper
+        # tiers while retaining the existing trigger until scene-aware
+        # activation can be calibrated.
         "high_headroom_ratio": 0.92,
-        "high_dr_amount": "25",
+        "high_dr_amount": "15",
         "mid_headroom_ratio": 0.80,
-        "mid_dr_amount": "15",
+        "mid_dr_amount": "10",
         "low_headroom_ratio": 0.65,
-        "low_dr_amount": "6",
+        "low_dr_amount": "5",
         "fallback_amount": "5",   # used when dr_ev is unavailable but over_pct still triggers it
         # Threshold (RT's "Detail" slider: local-contrast preservation) is
         # deliberately NOT written by this code — no clear signal on it yet,
@@ -105,6 +106,15 @@ CONFIG = {
         "hl_threshold_low": "0.85",     # Threshold for mild overexposure,
         "over_pct_high": 0.5,           # Percentage to trigger hl_threshold_high
         "over_pct_min": 0.005,          # Percentage to enable HL Recovery
+    },
+    "color": {
+        # Vibrance remains unchanged; manual values vary too widely for a
+        # global adjustment. The saturation threshold is a conservative
+        # empirical proxy from the latest 58 paired profiles.
+        "vibrance_strength": 50,
+        "base_saturation": 10,
+        "high_headroom_saturation": 20,
+        "saturation_headroom_ratio": 1.45,
     },
     "drc_dampening": {
         # Stacking strong DRC on top of a large positive exposure push
@@ -329,6 +339,8 @@ def optimize_pp3(base_pp3_path, output_pp3_path, params):
         "lens_camera_model": "",
         "black_and_white_mode": None,
         "black_and_white_parameters": {},
+        "vibrance_strength": CONFIG["color"]["vibrance_strength"],
+        "saturation_strength": CONFIG["color"]["base_saturation"],
     }
 
     with open(base_pp3_path, 'r', encoding='utf-8') as f:
@@ -403,29 +415,34 @@ def optimize_pp3(base_pp3_path, output_pp3_path, params):
     applied["black_and_white_mode"] = bw_mode
     applied["black_and_white_parameters"] = bw_parameters
 
+    content = modify_pp3_value(
+        content, "[Vibrance]", "Pastels", str(CONFIG["color"]["vibrance_strength"])
+    )
+    content = modify_pp3_value(
+        content, "[Vibrance]", "Saturated", str(CONFIG["color"]["vibrance_strength"])
+    )
+
+    saturation_cfg = CONFIG["color"]
+    saturation_strength = saturation_cfg["base_saturation"]
+    if applied["headroom_ratio"] > saturation_cfg["saturation_headroom_ratio"]:
+        saturation_strength = saturation_cfg["high_headroom_saturation"]
+    content = modify_pp3_value(
+        content, "[Exposure]", "Saturation", str(saturation_strength)
+    )
+    applied["saturation_strength"] = saturation_strength
+
     content = modify_pp3_value(content, "[FattalToneMapping]", "Enabled", "true" if float(drc_val) > 0 else "false")
     content = modify_pp3_value(content, "[FattalToneMapping]", "Amount", str(drc_val))
-    # Contrast: two independent manual calibration rounds showed a boost
-    # (10-15) improves the result on most files where DRC is engaged — DRC's
-    # tone compression tends to flatten local contrast, and this counteracts
-    # it. Tied directly to drc_val (not headroom_ratio or any other proxy)
-    # since that's the actual condition the user identified. The dr_ev<6.0
-    # branch below stays as a fallback for flat scenes where DRC didn't
-    # trigger at all.
-    contrast_val = 0
+    contrast_val = CONFIG["contrast"]["base_amount"]
     if float(drc_val) > 0:
-        contrast_val = 10
         content = modify_pp3_value(content, "[FattalToneMapping]", "Anchor", CONFIG["drc"]["anchor"])
         applied["drc_anchor"] = int(CONFIG["drc"]["anchor"])
     # Threshold intentionally not written — see CONFIG["drc"] comment.
 
-
-    if contrast_val == 0 and dr_ev is not None and float(dr_ev) < 6.0:
-        contrast_val = 10
-    if contrast_val > 0:
-        content = modify_pp3_value(content, "[Exposure]", "Contrast", str(contrast_val))
+    content = modify_pp3_value(content, "[Exposure]", "Contrast", str(contrast_val))
     applied["contrast"] = contrast_val
 
+    content = modify_pp3_value(content, "[HLRecovery]", "Enabled", "false")
     if over_pct > CONFIG["recovery"]["over_pct_min"]:
         hl_threshold = CONFIG["recovery"]["hl_threshold_high"] if over_pct > CONFIG["recovery"]["over_pct_high"] else CONFIG["recovery"]["hl_threshold_low"]
         content = modify_pp3_value(content, "[HLRecovery]", "Enabled", "true")

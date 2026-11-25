@@ -117,7 +117,7 @@ def read_section_values(pp3_path: Path, section_name: str) -> dict[str, str]:
 
 def assert_profile_values_preserved(input_profile: Path, output_profile: Path) -> None:
     controlled_parameters = {
-        "Exposure": ("Compensation", "Contrast"),
+        "Exposure": ("Compensation", "Contrast", "Saturation"),
         "HLRecovery": ("Enabled", "Method", "Hlth"),
         "Directional Pyramid Denoising": (
             "Enabled",
@@ -300,6 +300,12 @@ def test_process_raw_lab_mode_is_preserved_by_rawtherapee(
     assert output_file.name == "BWLabIntegration_BW_LAB.jpg"
     assert output_file.is_file() and output_file.stat().st_size > 0
     assert output_profile.is_file() and output_profile.stat().st_size > 0
+
+    input_profile = input_raw.with_suffix(input_raw.suffix + ".pp3")
+    assert_profile_values_preserved(input_profile, output_profile)
+    assert read_section_values(input_profile, "White Balance") == read_section_values(
+        ROOT / "templates" / "OpenClaw_a6100_Adobe.pp3", "White Balance"
+    )
 
     assert read_section_values(output_profile, "Black & White")["Enabled"] == "false"
     luminance_curve = read_section_values(output_profile, "Luminance Curve")

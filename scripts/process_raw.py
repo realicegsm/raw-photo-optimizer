@@ -67,6 +67,8 @@ def optimize_profile(
         "drc_dampened": False,
         "low_dr_contrast_enabled": False,
         "exposure_contrast": 0,
+        "vibrance_strength": 0,
+        "saturation_strength": 0,
         "hl_recovery_enabled": False,
         "hl_recovery_method": "",
         "hl_recovery_hlth": "",
@@ -87,7 +89,16 @@ def optimize_profile(
     }
 
     if estimated_shift_ev is not None:
-        shift = max(-1.2, min(0.9, float(estimated_shift_ev)))
+        shift = float(estimated_shift_ev)
+        if shift > 0:
+            shift = max(
+                0.0,
+                shift - CONFIG["exposure"]["positive_shift_reduction_ev"],
+            )
+        shift = max(
+            CONFIG["exposure"]["ev_clamp_min"],
+            min(CONFIG["exposure"]["ev_clamp_max"], shift),
+        )
         comp = f"{shift:.2f}"
     elif over_pct > 5.0:
         comp = "-1.5"
@@ -160,15 +171,15 @@ def optimize_profile(
                 drc = damp_cfg["residual_amount"]
             decision_values["drc_dampened"] = True
     elif over_pct > 5.0:
-        drc = "80"
+        drc = CONFIG["drc"]["high_dr_amount"]
     elif over_pct > 1.0:
-        drc = "30"
+        drc = CONFIG["drc"]["mid_dr_amount"]
     elif over_pct > 0.01:
-        drc = "15"
+        drc = CONFIG["drc"]["low_dr_amount"]
     elif under_pct > 70.0:
-        drc = "30"
+        drc = CONFIG["drc"]["mid_dr_amount"]
     elif under_pct > 50.0:
-        drc = "10"
+        drc = CONFIG["drc"]["low_dr_amount"]
     decision_values["drc_enabled"] = float(drc) > 0
     decision_values["drc_amount"] = int(float(drc))
 
@@ -205,6 +216,10 @@ def optimize_profile(
     # derived guess that can drift out of sync (previous version always
     # logged 0/0 here).
     applied = optimize_pp3(base_profile, out_profile, params)
+    decision_values["vibrance_strength"] = applied["vibrance_strength"]
+    decision_values["saturation_strength"] = applied["saturation_strength"]
+    decisions.append(f"Vibrance={applied['vibrance_strength']}")
+    decisions.append(f"Saturation={applied['saturation_strength']}")
     mode_flags = {
         "channel_mixer": "-BW",
         "desaturation": "--BW_AVG",
@@ -219,11 +234,19 @@ def optimize_profile(
             separators=(",", ":"),
         )
 
-    if applied["contrast"] > 0:
-        decision_values["exposure_contrast"] = applied["contrast"]
-        decision_values["low_dr_contrast_enabled"] = float(drc) == 0
-        reason = "DRC engaged" if float(drc) > 0 else "Low-DR scene"
-        decisions.append(f"Exposure Contrast={applied['contrast']} ({reason})")
+    decision_values["exposure_contrast"] = applied["contrast"]
+    decision_values["low_dr_contrast_enabled"] = (
+        float(drc) == 0 and dr_ev is not None and float(dr_ev) < 6.0
+    )
+    if float(drc) > 0:
+        contrast_reason = "DRC engaged"
+    elif decision_values["low_dr_contrast_enabled"]:
+        contrast_reason = "Low-DR scene"
+    else:
+        contrast_reason = "baseline"
+    decisions.append(
+        f"Exposure Contrast={applied['contrast']} ({contrast_reason})"
+    )
 
     if applied["denoise_enabled"]:
         decision_values["denoise_enabled"] = True
@@ -287,6 +310,8 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         "drc_dampened": "",
         "low_dr_contrast_enabled": "",
         "exposure_contrast": "",
+        "vibrance_strength": "",
+        "saturation_strength": "",
         "hl_recovery_enabled": "",
         "hl_recovery_method": "",
         "hl_recovery_hlth": "",
@@ -412,7 +437,8 @@ def write_report(report_path, rows):
         "analysis_method", "overexposed_pct", "underexposed_pct", "sensor_clip_percent",
         "dynamic_range_ev", "mean_green", "target_green", "estimated_shift_ev", "percentile_low_0_1", "iso", "camera", "lens",
         "exposure_compensation_ev", "drc_enabled", "drc_amount", "drc_dampened",
-        "low_dr_contrast_enabled", "exposure_contrast", "hl_recovery_enabled",
+        "low_dr_contrast_enabled", "exposure_contrast", "vibrance_strength",
+        "saturation_strength", "hl_recovery_enabled",
         "hl_recovery_method", "hl_recovery_hlth", "denoise_enabled", "denoise_luma",
         "denoise_chroma", "denoise_ldetail", "denoise_median", "denoise_reason",
         "shadow_lift_amount", "shadow_highlights_amount", "headroom_ratio",

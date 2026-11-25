@@ -21,14 +21,14 @@ ImageMagick is **not** required (the old preview-based fallback no longer exists
 ## ⚙️ How decisions are made
 Core quantities (all computed in `pdr_curve.py` / `analyze_raw.py`):
 - `mean_green`, `under_pct`, `estimated_shift_ev` — exposure analysis against a smooth target (0.04 → 0.15).
-- `dynamic_range_ev` — `log2(p99.9 / p0.1)` of normalized sensor values.
+- `dynamic_range_ev` — `log2(p99.9 / p0.1)` over normalized sensor values strictly between 0 and 0.98; black-clipped and near-saturated pixels are excluded.
 - `delta_ev` — PDR lost versus base ISO (drives denoise and high-ISO dampening).
 - `headroom_ratio` — measured scene DR ÷ sensor PDR ceiling at the shot's ISO (drives DRC and shadow lift).
 
 Resulting settings (all tunable in `CONFIG` inside `optimize_profile.py`):
-- **Exposure Compensation**: `estimated_shift_ev`, clamped to [-1.2, +0.9] EV.
-- **Dynamic Range Compression** (RawTherapee section `[FattalToneMapping]`): `Amount` tiers 25 / 15 / 6 by `headroom_ratio` (0.92 / 0.80 / 0.65), `Anchor=85`. `Threshold` is deliberately left at RawTherapee's default.
-- **Contrast**: +10 whenever DRC is active (also for flat scenes with `dr_ev < 6`).
+- **Exposure Compensation**: positive `estimated_shift_ev` is reduced by 0.15 EV without going below 0; the result is clamped to [-1.2, +0.9] EV. Negative shifts are unchanged.
+- **Dynamic Range Compression** (RawTherapee section `[FattalToneMapping]`): `Amount` tiers 15 / 10 / 5 by `headroom_ratio` (0.92 / 0.80 / 0.65), with fallback tiers capped at the same values; `Anchor=85`. `Threshold` is deliberately left at RawTherapee's default. Existing DRC triggers are unchanged because `headroom_ratio` alone did not reliably reproduce manual enable/disable decisions.
+- **Contrast and saturation**: `Contrast=10` on every generated profile. `Saturation=10` by default, raised to 20 when `headroom_ratio > 1.45` (an empirical heuristic from 58 paired profiles); `Vibrance=50` is unchanged. White balance is not modified.
 - **DRC dampening**: set to 0 when `delta_ev > 3.0` (high ISO); when `under_pct > 30%` and exposure shift `> +0.4 EV` → 0 at ISO ≥ 2000, residual `Amount=8` below.
 - **Shadow Lift** (`[Shadows & Highlights]`): ramps from `headroom_ratio` 1.15 to 1.6 up to Shadows=33 / Highlights=24 (narrow tonal widths 30/70); disabled when `delta_ev > 3.0`. The section is written explicitly for every file.
 - **Highlight Recovery**: enabled when clipping > 0.005% (Hlth 0.85, or 0.90 above 0.5%).
@@ -72,6 +72,9 @@ The scripts are NOT standalone executables. They MUST be executed via the Python
 - `scripts/process_raw.py`: orchestrator — parallel rendering (`ProcessPoolExecutor`), decision logic for exposure/DRC, CSV audit log.
 - `templates/`: base `.pp3`, Adobe Standard `.dcp`, and lensfun `.lcp` profiles.
 
+## 📦 Release Management
+The `release/` directory contains published release artifacts. Do not edit or synchronize its contents during routine development. Update the release bundle only through a separately requested, dedicated release-update command.
+
 ## ⚠️ Profile Management
 - **Default mode**: profiles are ephemeral — created in `/tmp`, used for the render, deleted afterwards.
 - **Keep mode (`--keep`)**: two copies are preserved:
@@ -79,7 +82,7 @@ The scripts are NOT standalone executables. They MUST be executed via the Python
   - the *applied* profile as `<output>.pp3` next to the output JPG, copied by RawTherapee itself (`-O`) — includes RawTherapee's own defaults for unset keys. Diffing the two reveals parameters silently ignored after RawTherapee renames sections or keys.
 
 ## 🧾 CSV Report (`--log`)
-One row per file: raw statistics (`dynamic_range_ev`, `mean_green`, `headroom_ratio`, `percentile_low_0_1`…), every applied value (`exposure_compensation_ev`, `drc_amount`, `drc_anchor`, `drc_dampened`, `exposure_contrast`, `denoise_*`, `shadow_lift_*`, `lens_profile_applied`…), the selected black-and-white option (`black_and_white_mode`) and its PP3 settings as JSON (`black_and_white_parameters`) when a black-and-white mode is active, a human-readable `decisions_summary` and output paths. Profile settings in the report match the values written to the generated profile.
+One row per file: raw statistics (`dynamic_range_ev`, `mean_green`, `headroom_ratio`, `percentile_low_0_1`…), every applied value (`exposure_compensation_ev`, `drc_amount`, `drc_anchor`, `drc_dampened`, `exposure_contrast`, `vibrance_strength`, `saturation_strength`, `denoise_*`, `shadow_lift_*`, `lens_profile_applied`…), the selected black-and-white option (`black_and_white_mode`) and its PP3 settings as JSON (`black_and_white_parameters`) when a black-and-white mode is active, a human-readable `decisions_summary` and output paths. Profile settings in the report match the values written to the generated profile.
 
 ## ⚠️ Known Limitations
 - Calibrated for one sensor (A6100) and two lenses; thresholds come from a small manually-graded sample.
