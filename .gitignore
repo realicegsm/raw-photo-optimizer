@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 *.pyo
 *.log
+*.[dD][cC][pP]
+*.[lL][cC][pP]
 /test-output/
 /.vscode/
 /examples/sample_raw/

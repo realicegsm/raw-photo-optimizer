@@ -1,6 +1,6 @@
 # raw-photo-optimizer
 
-Автоматизированный пайплайн для проявки RAW-снимков Sony A6100 (`.ARW`) через RawTherapee CLI с привязкой к реальной чувствительности сенсора и рассчитанными порогами PDR.
+Автоматизированный пайплайн для анализа сенсорных данных камеры и проявки RAW-файлов в JPEG через RawTherapee CLI. Сейчас измеренные калибровки PDR есть для Sony ILCE-6100 и Canon EOS R50; перед обработкой остальных камер необходимо добавить их калибровку.
 
 Проект сочетает:
 
@@ -12,7 +12,7 @@
 
 ## Что умеет проект
 
-- анализировать EXIF: ISO, модель камеры, объектив
+- анализировать EXIF: производитель и модель камеры, ISO, объектив
 - читать статистику сырых данных до тоновых кривых и WB
 - рассчитывать `mean_green`, `dynamic_range_ev`, `under_pct`, `over_pct`, `estimated_shift_ev`
 - подбирать параметры проявки на основе `headroom_ratio` и `pdr_delta_ev`
@@ -36,26 +36,29 @@ raw-photo-optimizer/
 │   ├── architecture.ru.md
 │   ├── calibration.md
 │   ├── calibration.ru.md
+│   ├── camera-setup.md
+│   ├── camera-setup.ru.md
 │   ├── troubleshooting.md
 │   └── troubleshooting.ru.md
 ├── scripts/
 │   ├── analyze_raw.py
 │   ├── optimize_profile.py
 │   ├── pdr_curve.py
+│   ├── profile_paths.py
 │   └── process_raw.py
 ├── templates/
-│   ├── OpenClaw_a6100_Adobe.pp3
-│   ├── OpenClaw_Base.pp3
-│   ├── OpenClaw_Base_WB.pp3
-│   ├── OpenClaw_a6100_ViVid.pp3
-│   ├── Sony ILCE-6100A/
-│   ├── Sony ILCE-6100A Adobe Standard.dcp
-│   ├── TTARTISAN AF 50mm F1.8 Neo.lcp
-│   ├── DSC01770.result.pp3
-│   ├── DSC02142.result.pp3
-│   └── *.backup.pp3
+│   ├── PP3/
+│   │   ├── OpenClaw_a6100_Adobe.pp3
+│   │   ├── OpenClaw_Base.pp3
+│   │   └── ...
+│   ├── DCP/  (профили пользователя, не публикуются)
+│   ├── LCP/  (профили пользователя, не публикуются)
+│   └── PDR/
+│       └── sony_ilce_6100.json
 ├── tests/
 │   ├── fixtures/
+│   ├── test_analyze_raw.py
+│   ├── test_pdr_curve.py
 │   └── test_profile.py
 ├── examples/
 │   ├── sample_raw/
@@ -71,9 +74,7 @@ raw-photo-optimizer/
 │       │   ├── pdr_curve.py
 │       │   └── process_raw.py
 │       └── templates/
-│           ├── OpenClaw_a6100_Adobe.pp3
-│           ├── Sony ILCE-6100A Adobe Standard.dcp
-│           └── TTARTISAN AF 50mm F1.8 Neo.lcp
+│           └── OpenClaw_a6100_Adobe.pp3
 └── .
 ```
 
@@ -103,6 +104,20 @@ raw-photo-optimizer/
 ```bash
 pip install numpy rawpy
 ```
+
+## Профили камер и объективов
+
+Для каждой камеры создаётся JSON-файл калибровки в `templates/PDR/`. Поля `make` и `model` должны совпадать со значениями EXIF от ExifTool; в том же файле указываются базовое ISO, измеренные `pdr_points`, необязательные алиасы, имя базового PP3 и DCP. Поле `preferred_lcp` задаёт файл, если несколько LCP подходят одному объективу. Неизвестная или некалиброванная камера отклоняется — кривая другой камеры не используется как запасная.
+
+Профили размещаются в `templates/PP3/`, `DCP/` и `LCP/`. DCP для камеры и LCP для объектива пользователь скачивает и предоставляет самостоятельно. Чтобы использовать другой корневой каталог с такой же структурой, задайте `RAW_PHOTO_PROFILES_DIR` или `CONFIG["general"]["profiles_dir"]`. Приоритет имеет совпадающий с EXIF-объективом `preferred_lcp`; иначе автоматически выбирается уникальное совпадение имени LCP. Если совпадения нет или оно неоднозначно, используется режим RawTherapee `lfauto`.
+
+**Файлы DCP и LCP не публикуются в репозитории по лицензионным соображениям.** Получите их самостоятельно у производителя камеры или объектива, среди профилей установленного RawTherapee либо через [Adobe DNG Converter по инструкции RawPedia](https://rawpedia.pixls.us/how_to_get_lcp_and_dcp_profiles/), соблюдая условия источника. Для отдельных моделей профили могут отсутствовать. При необходимости создайте `templates/DCP/` и `templates/LCP/` и добавьте файлы локально; Git игнорирует эти форматы.
+
+В поставляемых PDR JSON для Sony и Canon указаны конкретные DCP, а для Canon также предпочтительный LCP. Установите файлы с указанными именами или измените соответствующий JSON: удалите `dcp_profile` для использования RawTherapee `(embedded)` и удалите `preferred_lcp`, если профиль недоступен. Иначе отсутствие настроенного файла может вызвать ошибку. Режим `lfauto` не гарантирует наличия коррекции в Lensfun.
+
+Пошаговая инструкция по EXIF, таблице ISO/PDR, источникам DCP/LCP и проверке результата: [Настройка камеры и объективов](docs/camera-setup.ru.md).
+
+При обработке каталога поддерживаются распространённые расширения RAW: ARW, CR2/CR3, DNG, NEF/NRW, ORF, PEF, RAF, RW2, SRW и X3F. Анализ чёрного уровня и зелёного канала работает по полной CFA-матрице камеры, а не только по Bayer-матрице 2×2.
 
 ## Использование
 
@@ -176,23 +191,23 @@ release/raw-photo-optimizer/
 │   ├── pdr_curve.py
 │   └── process_raw.py
 └── templates/
-    ├── OpenClaw_a6100_Adobe.pp3
-    ├── Sony ILCE-6100A Adobe Standard.dcp
-    └── TTARTISAN AF 50mm F1.8 Neo.lcp
+    └── OpenClaw_a6100_Adobe.pp3
 ```
 
-Эта структура предназначена для публикации skill-пакета без локальных мусорных файлов, временных выходов и артефактов разработки.
+Существующий релизный bundle поддерживается отдельно. Файлы DCP/LCP пользователи получают самостоятельно; в Git они не публикуются.
 
 ## Документация
 
 - [README.md](README.md)
 - [docs/architecture.md](docs/architecture.md)
 - [docs/calibration.md](docs/calibration.md)
+- [docs/camera-setup.md](docs/camera-setup.md)
 - [docs/troubleshooting.md](docs/troubleshooting.md)
 - [docs/architecture.ru.md](docs/architecture.ru.md)
 - [docs/calibration.ru.md](docs/calibration.ru.md)
+- [docs/camera-setup.ru.md](docs/camera-setup.ru.md)
 - [docs/troubleshooting.ru.md](docs/troubleshooting.ru.md)
 
 ## Важно
 
-Проект рассчитан на работу с Sony A6100 и базовыми шаблонами RawTherapee, и предназначен как инструмент для автоматизированной, но контролируемой обработки RAW. Он сохраняет рабочую разработку и одновременно поддерживает экспортный skill-вид для публикации.
+Текущая калибровка обработки рассчитана на Sony ILCE-6100 и RawTherapee. Конфигурация поддерживает другие марки, модели и объективы после добавления отдельных PDR-калибровок и соответствующих профилей.

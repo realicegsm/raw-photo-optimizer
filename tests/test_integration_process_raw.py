@@ -304,7 +304,8 @@ def test_process_raw_lab_mode_is_preserved_by_rawtherapee(
     input_profile = input_raw.with_suffix(input_raw.suffix + ".pp3")
     assert_profile_values_preserved(input_profile, output_profile)
     assert read_section_values(input_profile, "White Balance") == read_section_values(
-        ROOT / "templates" / "OpenClaw_a6100_Adobe.pp3", "White Balance"
+        ROOT / "templates" / "PP3" / "OpenClaw_a6100_Adobe.pp3",
+        "White Balance",
     )
 
     assert read_section_values(output_profile, "Black & White")["Enabled"] == "false"
@@ -328,7 +329,7 @@ def test_process_raw_lab_mode_is_preserved_by_rawtherapee(
 
 
 def test_process_raw_with_real_rawtherapee(tmp_path: Path) -> None:
-    raw_files = sorted(RAW_DIR.glob("*.ARW"))
+    raw_files = process_raw_module.discover_raw_files(RAW_DIR)
     assert raw_files, f"No RAW fixtures found in {RAW_DIR}"
 
     rawtherapee_cli = resolve_rawtherapee_cli()
@@ -371,8 +372,9 @@ def test_process_raw_with_real_rawtherapee(tmp_path: Path) -> None:
         + "; ".join(f"{row['file_id']}: {row['reason']}" for row in failed_rows)
     )
 
+    raw_files_by_stem = {path.stem: path for path in raw_files}
     for row in rows:
-        input_raw = input_dir / f"{row['file_id']}.ARW"
+        input_raw = input_dir / raw_files_by_stem[row["file_id"]].name
         input_profile = input_raw.with_suffix(input_raw.suffix + ".pp3")
         output_file = Path(row["output_file"])
         output_profile = Path(row["output_profile"])

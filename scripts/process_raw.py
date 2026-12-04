@@ -11,18 +11,35 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # Import modular functions instead of using subprocess
 from analyze_raw import get_exif_data, get_exposure_stats_auto
-from optimize_profile import optimize_pp3, CONFIG
-from pdr_curve import dr_headroom_ratio, pdr_delta_ev
+from optimize_profile import get_profiles_dir, optimize_pp3, CONFIG
+from pdr_curve import dr_headroom_ratio, pdr_delta_ev, resolve_camera_profile
+from profile_paths import get_profile_category_dir
 
 # --- Default Configuration ---
 RAWTHERAPEE_BIN = os.environ.get("RAWTHERAPEE_BIN", "/usr/local/bin/rawtherapee-cli")
 DEFAULT_RAW_DIR = "/Users/realice/Documents/Raw"
 DEFAULT_OUTPUT_DIR = "/Users/realice/Documents/Raw/Processed"
-#BASE_PROFILE_NAME = "OpenClaw_Base.pp3"
-#BASE_PROFILE_NAME = "OpenClaw_Base_WB.pp3"
-BASE_PROFILE_NAME = "OpenClaw_a6100_Adobe.pp3"
-#BASE_PROFILE_NAME = "OpenClaw_a6100_ViVid.pp3"
 MAX_WORKERS = os.cpu_count() # Use all available cores
+RAW_EXTENSIONS = {
+    ".3fr", ".ari", ".arw", ".bay", ".cap", ".cr2", ".cr3", ".crw",
+    ".dcs", ".dcr", ".dng", ".drf", ".eip", ".erf", ".fff", ".gpr",
+    ".iiq", ".k25", ".kdc", ".mef", ".mos", ".mrw", ".nef", ".nrw",
+    ".obm", ".orf", ".pef", ".ptx", ".pxn", ".raf", ".raw", ".rwl",
+    ".rw2", ".rwz", ".sr2", ".srf", ".srw", ".x3f",
+}
+
+
+def discover_raw_files(input_dir: Path) -> list[Path]:
+    return sorted(
+        (
+            path
+            for path in input_dir.iterdir()
+            if path.is_file()
+            and not path.name.startswith(".")
+            and path.suffix.casefold() in RAW_EXTENSIONS
+        ),
+        key=lambda path: path.name.casefold(),
+    )
 
 def analyze_file(file_path):
     """Directly calls the analysis function from the module."""
@@ -43,10 +60,19 @@ def optimize_profile(
     iso,
     keep=False,
     bw_mode: str | None = None,
+    camera_make: str | None = None,
 ):
     """Determines the best settings and creates a .pp3 profile via module call."""
-    current_dir = Path(__file__).parent
-    base_profile = current_dir.parent / "templates" / BASE_PROFILE_NAME
+    camera_model = CONFIG["general"].get("camera_model") or camera_model
+    camera_make = CONFIG["general"].get("camera_make") or camera_make
+    profiles_dir = get_profiles_dir()
+    camera_profile = resolve_camera_profile(camera_model, camera_make, profiles_dir)
+    camera_model = camera_profile["model"]
+    camera_make = camera_profile["make"]
+
+    base_profile = get_profile_category_dir("PP3", profiles_dir) / camera_profile.get(
+        "base_profile", "OpenClaw_Base.pp3"
+    )
     
     if keep:
         out_profile = f"{file_path}.pp3"
@@ -117,7 +143,9 @@ def optimize_profile(
     decision_values["exposure_compensation_ev"] = float(comp)
 
     if dr_ev is not None:
-        headroom_ratio = dr_headroom_ratio(dr_ev, iso)
+        headroom_ratio = dr_headroom_ratio(
+            dr_ev, iso, camera_model, camera_make, profiles_dir
+        )
         drc_cfg = CONFIG["drc"]
         if headroom_ratio > drc_cfg["high_headroom_ratio"]:
             drc = drc_cfg["high_dr_amount"]
@@ -142,7 +170,9 @@ def optimize_profile(
         # ISO/delta_ev threshold already validated for Shadow Lift's own
         # high-ISO dampening (CONFIG["shadows"]) — twilight/night shots are
         # reliably at meaningfully higher ISO than the daytime backlit case.
-        delta_ev_for_drc = pdr_delta_ev(iso)
+        delta_ev_for_drc = pdr_delta_ev(
+            iso, camera_model, camera_make, profiles_dir
+        )
         if delta_ev_for_drc > CONFIG["shadows"]["high_iso_dampen_delta_ev"] and float(drc) > 0:
             drc = "0"
             decision_values["drc_dampened"] = True
@@ -201,6 +231,7 @@ def optimize_profile(
     params = {
         "comp_val": comp,
         "drc_val": drc,
+        "camera_make": camera_make,
         "camera_model": camera_model,
         "lens_model": lens_model,
         "over_pct": over_pct,
@@ -301,6 +332,7 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         "estimated_shift_ev": "",
         "percentile_low_0_1": "",
         "iso": "",
+        "camera_make": "",
         "camera": "",
         "lens": "",
         "decisions_summary": "",
@@ -342,7 +374,8 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         iso = int(analysis['exif'].get('ISO', 0))
     except (ValueError, TypeError):
         iso = 0
-    camera = analysis['exif'].get('Model', 'ILCE-6100')
+    camera = analysis['exif'].get('Model', '')
+    camera_make = analysis['exif'].get('Make', '')
     lens = analysis['exif'].get('LensModel', 'Unknown Lens')
     stats = analysis["stats"]
 
@@ -357,13 +390,22 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         "estimated_shift_ev": stats.get("estimated_shift_ev", ""),
         "percentile_low_0_1": stats.get("percentile_low_0_1", ""),
         "iso": iso,
+        "camera_make": camera_make,
         "camera": camera,
         "lens": lens,
     })
     
     try:
         profile, decisions, decision_values = optimize_profile(
-            file_path, file_id, stats, camera, lens, iso, keep=keep, bw_mode=bw_mode
+            file_path,
+            file_id,
+            stats,
+            camera,
+            lens,
+            iso,
+            keep=keep,
+            bw_mode=bw_mode,
+            camera_make=camera_make,
         )
     except Exception as e:
         report["reason"] = f"profile optimization error: {e}"
@@ -435,7 +477,7 @@ def write_report(report_path, rows):
     fieldnames = [
         "file_id", "timestamp", "status", "reason",
         "analysis_method", "overexposed_pct", "underexposed_pct", "sensor_clip_percent",
-        "dynamic_range_ev", "mean_green", "target_green", "estimated_shift_ev", "percentile_low_0_1", "iso", "camera", "lens",
+        "dynamic_range_ev", "mean_green", "target_green", "estimated_shift_ev", "percentile_low_0_1", "iso", "camera_make", "camera", "lens",
         "exposure_compensation_ev", "drc_enabled", "drc_amount", "drc_dampened",
         "low_dr_contrast_enabled", "exposure_contrast", "vibrance_strength",
         "saturation_strength", "hl_recovery_enabled",
@@ -454,7 +496,7 @@ def write_report(report_path, rows):
 
 def main():
     parser = argparse.ArgumentParser(description="Raw Photo Optimizer Pipeline")
-    parser.add_argument("input_dir", nargs="?", default=DEFAULT_RAW_DIR, help="Input directory with .ARW files or a single RAW file")
+    parser.add_argument("input_dir", nargs="?", default=DEFAULT_RAW_DIR, help="Input directory with RAW files or a single RAW file")
     parser.add_argument("output_dir", nargs="?", default=DEFAULT_OUTPUT_DIR, help="Output directory for JPGs")
     parser.add_argument("--keep", action="store_true", help="Keep generated .pp3 profiles in the input directory")
     parser.add_argument("--log", action="store_true", help="Write a CSV processing report to the output directory")
@@ -499,13 +541,13 @@ def main():
     if raw_path.is_file():
         raw_files = [raw_path]
     elif raw_path.is_dir():
-        raw_files = sorted([f for f in raw_path.glob("*.ARW") if not f.name.startswith('.')])
+        raw_files = discover_raw_files(raw_path)
     else:
         print(f"❌ Error: Input path {raw_dir} does not exist or is not a file or directory.")
         sys.exit(1)
 
     if not raw_files:
-        print("No ARW files found.")
+        print("No RAW files found.")
         return
 
     print(f"🚀 Found {len(raw_files)} files. Starting Parallel ULTIMATE-SENSITIVE PRO pipeline...")

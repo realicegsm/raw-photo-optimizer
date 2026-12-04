@@ -39,11 +39,11 @@
 
 ### 2.2 `scripts/pdr_curve.py`
 
-Содержит измеренную кривую PDR для Sony α6100 и все вспомогательные функции для вычисления:
+Загружает отдельные JSON-калибровки камер из `templates/PDR/` и предоставляет функции интерполяции. Сейчас измеренный профиль есть только для Sony ILCE-6100. В каждом файле камера сопоставляется по EXIF-производителю и модели, а также указываются базовый PP3 и необязательный DCP. Неизвестная камера отклоняется до добавления калибровки.
 
-- `sensor_pdr_ceiling(iso)`
-- `pdr_delta_ev(iso)`
-- `dr_headroom_ratio(dr_ev, iso)`
+- `sensor_pdr_ceiling(iso, camera_model, camera_make=None)`
+- `pdr_delta_ev(iso, camera_model, camera_make=None)`
+- `dr_headroom_ratio(dr_ev, iso, camera_model, camera_make=None)`
 - `interp_control_points(points, x)`
 
 Эта часть является ключевой для решения, почему проект работает не по абсолютным порогам, а по реальному физическому лимиту сенсора.
@@ -78,14 +78,18 @@
 
 Также здесь находится логика параллельной обработки через `ProcessPoolExecutor`.
 
+### 2.5 `scripts/profile_paths.py`
+
+Определяет корневой каталог профилей и подкаталоги `PP3/`, `DCP/`, `LCP/` и `PDR/`.
+
 ---
 
 ## 3. Основной рабочий цикл
 
 ```text
-RAW-файл (.ARW)
+RAW-файл
     │
-    ├── EXIF: ISO / Camera / Lens
+    ├── EXIF: Make / Model / ISO / Lens
     ├── sensor analysis: rawpy + numpy
     │      ├── mean_green
     │      ├── under_pct
@@ -94,8 +98,8 @@ RAW-файл (.ARW)
     │      └── estimated_shift_ev
     │
     ├── PDR model: pdr_curve.py
-    │      ├── sensor_pdr_ceiling(iso)
-    │      ├── pdr_delta_ev(iso)
+    │      ├── sensor_pdr_ceiling(iso, camera)
+    │      ├── pdr_delta_ev(iso, camera)
     │      └── dr_headroom_ratio(...)
     │
     ├── decision layer

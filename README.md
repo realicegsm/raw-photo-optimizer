@@ -1,6 +1,6 @@
 # raw-photo-optimizer
 
-Automated RAW development pipeline for Sony A6100 (`.ARW`) files rendered to JPEG through RawTherapee CLI, using real sensor behavior and measured PDR thresholds instead of fixed hardcoded assumptions.
+Automated RAW development pipeline that analyzes camera sensor data and renders RAW files to JPEG through RawTherapee CLI. The current measured PDR calibrations are for the Sony ILCE-6100 and Canon EOS R50; other cameras must be calibrated before processing.
 
 This project combines:
 
@@ -12,7 +12,7 @@ This project combines:
 
 ## What the project does
 
-- reads EXIF data: ISO, camera model, lens model
+- reads EXIF data: camera make/model, ISO, and lens model
 - analyzes raw sensor data before tone curves and WB are applied
 - calculates `mean_green`, `dynamic_range_ev`, `under_pct`, `over_pct`, and `estimated_shift_ev`
 - chooses development parameters based on `headroom_ratio` and `pdr_delta_ev`
@@ -36,26 +36,29 @@ raw-photo-optimizer/
 │   ├── architecture.ru.md
 │   ├── calibration.md
 │   ├── calibration.ru.md
+│   ├── camera-setup.md
+│   ├── camera-setup.ru.md
 │   ├── troubleshooting.md
 │   └── troubleshooting.ru.md
 ├── scripts/
 │   ├── analyze_raw.py
 │   ├── optimize_profile.py
 │   ├── pdr_curve.py
+│   ├── profile_paths.py
 │   └── process_raw.py
 ├── templates/
-│   ├── OpenClaw_a6100_Adobe.pp3
-│   ├── OpenClaw_Base.pp3
-│   ├── OpenClaw_Base_WB.pp3
-│   ├── OpenClaw_a6100_ViVid.pp3
-│   ├── Sony ILCE-6100A/
-│   ├── Sony ILCE-6100A Adobe Standard.dcp
-│   ├── TTARTISAN AF 50mm F1.8 Neo.lcp
-│   ├── DSC01770.result.pp3
-│   ├── DSC02142.result.pp3
-│   └── *.backup.pp3
+│   ├── PP3/
+│   │   ├── OpenClaw_a6100_Adobe.pp3
+│   │   ├── OpenClaw_Base.pp3
+│   │   └── ...
+│   ├── DCP/  (user-supplied, not published)
+│   ├── LCP/  (user-supplied, not published)
+│   └── PDR/
+│       └── sony_ilce_6100.json
 ├── tests/
 │   ├── fixtures/
+│   ├── test_analyze_raw.py
+│   ├── test_pdr_curve.py
 │   └── test_profile.py
 ├── examples/
 │   ├── sample_raw/
@@ -71,9 +74,7 @@ raw-photo-optimizer/
 │       │   ├── pdr_curve.py
 │       │   └── process_raw.py
 │       └── templates/
-│           ├── OpenClaw_a6100_Adobe.pp3
-│           ├── Sony ILCE-6100A Adobe Standard.dcp
-│           └── TTARTISAN AF 50mm F1.8 Neo.lcp
+│           └── OpenClaw_a6100_Adobe.pp3
 └── .
 ```
 
@@ -103,6 +104,20 @@ Install dependencies:
 ```bash
 pip install numpy rawpy
 ```
+
+## Camera and lens profiles
+
+Each camera has a JSON calibration file in `templates/PDR/`. Its `make` and `model` fields must match ExifTool's EXIF values; the file also contains the base ISO, measured `pdr_points`, optional aliases, and that camera's base PP3/DCP names. Set `preferred_lcp` when multiple LCP files match the same lens. Unknown or uncalibrated cameras are rejected instead of inheriting another camera's curve.
+
+Organize profile assets under `templates/PP3/`, `DCP/`, and `LCP/`. Camera DCP and lens LCP files are user-provided. Set `RAW_PHOTO_PROFILES_DIR` or `CONFIG["general"]["profiles_dir"]` to use another root with the same subdirectories. A matching `preferred_lcp` takes precedence; otherwise, a unique LCP filename match is selected automatically from the EXIF lens model. Missing or ambiguous matches use RawTherapee's `lfauto` mode.
+
+**DCP and LCP files are not published in the repository for licensing reasons.** Obtain them yourself from your camera or lens manufacturer, profiles installed with RawTherapee, or [Adobe DNG Converter as described by RawPedia](https://rawpedia.pixls.us/how_to_get_lcp_and_dcp_profiles/), subject to their terms. Availability varies by model. Create `templates/DCP/` and `templates/LCP/` if needed and add your files locally; Git ignores these formats.
+
+The supplied Sony and Canon PDR JSON files name specific DCPs, and Canon also names a preferred LCP. Install matching files under those exact names or edit the corresponding JSON: remove `dcp_profile` to use RawTherapee `(embedded)`, and remove `preferred_lcp` if not available. Otherwise, a configured missing profile can cause an error. `lfauto` does not guarantee a matching Lensfun correction exists.
+
+For step-by-step EXIF identification, ISO/PDR calibration, DCP/LCP sources and verification, see [Camera and lens setup](docs/camera-setup.md).
+
+Directory input accepts common RAW extensions including ARW, CR2/CR3, DNG, NEF/NRW, ORF, PEF, RAF, RW2, SRW, and X3F. CFA black-level and green-channel analysis uses the camera's full CFA tile rather than assuming a 2×2 Bayer pattern.
 
 ## Usage
 
@@ -176,23 +191,23 @@ release/raw-photo-optimizer/
 │   ├── pdr_curve.py
 │   └── process_raw.py
 └── templates/
-    ├── OpenClaw_a6100_Adobe.pp3
-    ├── Sony ILCE-6100A Adobe Standard.dcp
-    └── TTARTISAN AF 50mm F1.8 Neo.lcp
+    └── OpenClaw_a6100_Adobe.pp3
 ```
 
-This structure is intended for publishing the skill bundle without local debris, temporary outputs, or development artifacts.
+The existing release bundle is maintained separately. DCP/LCP files must be obtained by users and are not published in Git.
 
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md)
 - [docs/calibration.md](docs/calibration.md)
+- [docs/camera-setup.md](docs/camera-setup.md)
 - [docs/troubleshooting.md](docs/troubleshooting.md)
 - [README.ru.md](README.ru.md)
 - [docs/architecture.ru.md](docs/architecture.ru.md)
 - [docs/calibration.ru.md](docs/calibration.ru.md)
+- [docs/camera-setup.ru.md](docs/camera-setup.ru.md)
 - [docs/troubleshooting.ru.md](docs/troubleshooting.ru.md)
 
 ## Important note
 
-The project is tuned for Sony A6100 and RawTherapee-based workflows. It is designed as a controlled but automated RAW processing pipeline, preserving the development workflow while also supporting an exportable skill package for publication.
+The current processing calibration is tuned for Sony ILCE-6100 and RawTherapee. The configuration supports additional makes, models, and lenses once their per-camera PDR calibration and profiles are supplied.

@@ -1,18 +1,46 @@
 import csv
+import json
 import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from optimize_profile import determine_lens_profile, optimize_pp3
-from process_raw import optimize_profile, write_report
+from optimize_profile import CONFIG, determine_lens_profile, optimize_pp3
+from process_raw import discover_raw_files, optimize_profile, write_report
 
 
-TEMPLATE_PROFILE = ROOT / "templates" / "OpenClaw_a6100_Adobe.pp3"
+TEMPLATE_PROFILE = ROOT / "templates" / "PP3" / "OpenClaw_a6100_Adobe.pp3"
 LCP_NAME = "TTARTISAN AF 50mm F1.8 Neo.lcp"
-LCP_PATH = (ROOT / "templates" / LCP_NAME).resolve()
+
+
+@pytest.fixture(autouse=True)
+def profile_root(tmp_path, monkeypatch):
+    root = tmp_path / "profiles"
+    shutil.copytree(ROOT / "templates" / "PDR", root / "PDR")
+    shutil.copytree(ROOT / "templates" / "PP3", root / "PP3")
+    dcp_dir = root / "DCP"
+    lcp_dir = root / "LCP"
+    dcp_dir.mkdir()
+    lcp_dir.mkdir()
+    for name in (
+        "Sony ILCE-6100A Adobe Standard.dcp",
+        "Canon EOS R50 Adobe Standard.dcp",
+    ):
+        (dcp_dir / name).touch()
+    for name in (
+        LCP_NAME,
+        "TTARTISAN AF 35mm F1.8.lcp",
+        "SONY (Sony E PZ 16-50mm F3.5-5.6 OSS II) - RAW.lcp",
+        "Canon (Canon RF-S 18-45mm F4.5-6.3 IS STM) - RAW.lcp",
+        "Canon (Canon RF-S 18-45mm F4.5-6.3 IS STM) v2 - RAW.lcp",
+    ):
+        (lcp_dir / name).touch()
+    monkeypatch.setitem(CONFIG["general"], "profiles_dir", str(root))
+    return root
 
 
 def read_section_values(pp3_path: Path, section_name: str):
@@ -52,7 +80,7 @@ def assert_generated_profile_matches_rt_output(input_profile: Path, output_profi
     assert drc_in == drc_out
 
 
-def test_lcp_profile_generation_matches_rawtherapee_sidecar(tmp_path):
+def test_lcp_profile_generation_matches_rawtherapee_sidecar(tmp_path, profile_root):
     input_dir = tmp_path / "raw"
     output_dir = tmp_path / "output"
     input_dir.mkdir()
@@ -79,7 +107,7 @@ def test_lcp_profile_generation_matches_rawtherapee_sidecar(tmp_path):
 
     expected_lens_profile = {
         "LcMode": "lcp",
-        "LCPFile": str(LCP_PATH),
+        "LCPFile": str((profile_root / "LCP" / LCP_NAME).resolve()),
         "UseDistortion": "true",
         "UseVignette": "true",
         "UseCA": "true",
@@ -90,18 +118,99 @@ def test_lcp_profile_generation_matches_rawtherapee_sidecar(tmp_path):
     assert_generated_profile_matches_rt_output(input_profile, output_profile, expected_lens_profile)
 
 
-def test_ttartisan_lcp_profiles_match_distinct_focal_lengths():
-    templates_dir = ROOT / "templates"
+def test_ttartisan_lcp_profiles_match_distinct_focal_lengths(profile_root):
+    templates_dir = profile_root
 
     assert determine_lens_profile("TTARTISAN 35mm F1.8 ", templates_dir) == (
-        templates_dir / "TTARTISAN AF 35mm F1.8.lcp"
+        templates_dir / "LCP" / "TTARTISAN AF 35mm F1.8.lcp"
     )
     assert determine_lens_profile("TTARTISAN 50mm F1.8 ", templates_dir) == (
-        templates_dir / LCP_NAME
+        templates_dir / "LCP" / LCP_NAME
+    )
+    assert determine_lens_profile("Sony E 50mm F1.8", templates_dir) is None
+    assert determine_lens_profile("TTARTISAN", templates_dir) is None
+
+
+def test_lcp_model_suffix_must_match_lens_model(profile_root):
+    templates_dir = profile_root
+    sony_ii_profile = (
+        templates_dir
+        / "LCP"
+        / "SONY (Sony E PZ 16-50mm F3.5-5.6 OSS II) - RAW.lcp"
+    )
+
+    assert determine_lens_profile(
+        "Sony E PZ 16-50mm F3.5-5.6 OSS", templates_dir
+    ) is None
+    assert determine_lens_profile(
+        "Sony E PZ 16-50mm F3.5-5.6 OSS II", templates_dir
+    ) == sony_ii_profile
+
+
+def test_preferred_lcp_resolves_ambiguous_lens_profiles(profile_root):
+    templates_dir = profile_root
+    lens_model = "Canon RF-S 18-45mm F4.5-6.3 IS STM"
+
+    assert determine_lens_profile(lens_model, templates_dir) is None
+    assert determine_lens_profile(
+        lens_model,
+        templates_dir,
+        "Canon (Canon RF-S 18-45mm F4.5-6.3 IS STM) v2 - RAW.lcp",
+    ) == (
+        templates_dir
+        / "LCP"
+        / "Canon (Canon RF-S 18-45mm F4.5-6.3 IS STM) v2 - RAW.lcp"
     )
 
 
-def test_manual_lens_profile_generation_matches_rawtherapee_sidecar(tmp_path):
+def test_missing_preferred_lcp_fails_explicitly(tmp_path):
+    with pytest.raises(FileNotFoundError, match="Configured preferred LCP"):
+        determine_lens_profile(
+            "Canon RF-S 18-45mm F4.5-6.3 IS STM",
+            tmp_path,
+            "Canon RF-S 18-45mm missing.lcp",
+        )
+
+
+def test_canon_r50_applies_configured_lcp(tmp_path, profile_root):
+    output_profile = tmp_path / "canon-r50.pp3"
+    optimize_pp3(
+        TEMPLATE_PROFILE,
+        output_profile,
+        {
+            "comp_val": "0",
+            "drc_val": "0",
+            "camera_make": "Canon",
+            "camera_model": "Canon EOS R50",
+            "lens_model": "Canon RF-S 18-45mm F4.5-6.3 IS STM",
+            "over_pct": 0.0,
+            "under_pct": 0.0,
+            "iso": 100,
+            "dr_ev": 8.0,
+            "mean_green": 0.15,
+        },
+    )
+
+    lens_profile = read_section_values(output_profile, "LensProfile")
+    expected_lcp = (
+        profile_root
+        / "LCP"
+        / "Canon (Canon RF-S 18-45mm F4.5-6.3 IS STM) v2 - RAW.lcp"
+    ).resolve()
+    assert lens_profile["LcMode"] == "lcp"
+    assert lens_profile["LCPFile"] == str(expected_lcp)
+
+
+def test_lcp_search_is_case_insensitive_for_file_extensions(tmp_path):
+    profile_path = tmp_path / "TTARTISAN AF 50mm F1.8 Neo.LCP"
+    profile_path.touch()
+
+    assert determine_lens_profile("TTARTISAN 50mm F1.8", tmp_path) == (
+        profile_path.resolve()
+    )
+
+
+def test_unmatched_lens_uses_rawtherapee_auto_profile(tmp_path):
     input_dir = tmp_path / "raw"
     output_dir = tmp_path / "output"
     input_dir.mkdir()
@@ -127,15 +236,77 @@ def test_manual_lens_profile_generation_matches_rawtherapee_sidecar(tmp_path):
     shutil.copy2(input_profile, output_profile)
 
     expected_lens_profile = {
-        "LcMode": "lfmanual",
+        "LcMode": "lfauto",
         "LFCameraMake": "Sony",
         "LFCameraModel": "ILCE-6100",
-        "LFLens": "Sony E PZ 16-50mm f/3.5-5.6 OSS",
+        "LFLens": "",
         "UseDistortion": "true",
         "UseVignette": "true",
         "UseCA": "true",
     }
     assert_generated_profile_matches_rt_output(input_profile, output_profile, expected_lens_profile)
+
+
+def test_camera_profile_uses_its_own_dcp_and_make(tmp_path, monkeypatch):
+    profile = {
+        "make": "Canon",
+        "model": "EOS R8",
+        "aliases": (),
+        "base_iso": 100,
+        "pdr_points": ((100, 12.0), (200, 11.0)),
+        "dcp_profile": "Canon EOS R8.dcp",
+    }
+    monkeypatch.setitem(CONFIG["general"], "profiles_dir", str(tmp_path))
+    pdr_dir = tmp_path / "PDR"
+    dcp_dir = tmp_path / "DCP"
+    pdr_dir.mkdir()
+    dcp_dir.mkdir()
+    (pdr_dir / "canon_eos_r8.json").write_text(
+        json.dumps(profile),
+        encoding="utf-8",
+    )
+    dcp_path = dcp_dir / profile["dcp_profile"]
+    dcp_path.write_bytes(b"test DCP placeholder")
+
+    output_profile = tmp_path / "canon.pp3"
+    optimize_pp3(
+        TEMPLATE_PROFILE,
+        output_profile,
+        {
+            "comp_val": "0",
+            "drc_val": "0",
+            "camera_make": "Canon",
+            "camera_model": "EOS R8",
+            "lens_model": "Canon RF 50mm F1.8",
+            "over_pct": 0.0,
+            "under_pct": 0.0,
+            "iso": 100,
+            "dr_ev": None,
+            "mean_green": 0.15,
+        },
+    )
+
+    assert read_section_values(output_profile, "Color Management")["InputProfile"] == (
+        f"file:{dcp_path.resolve()}"
+    )
+    lens_profile = read_section_values(output_profile, "LensProfile")
+    assert lens_profile["LFCameraMake"] == "Canon"
+    assert lens_profile["LFCameraModel"] == "EOS R8"
+    assert lens_profile["LcMode"] == "lfauto"
+
+
+def test_unknown_camera_is_rejected_instead_of_using_a6100_settings(tmp_path):
+    with pytest.raises(ValueError, match="No PDR calibration is configured"):
+        optimize_pp3(
+            TEMPLATE_PROFILE,
+            tmp_path / "unknown.pp3",
+            {
+                "camera_make": "Nikon",
+                "camera_model": "Z 8",
+                "lens_model": "",
+                "iso": 100,
+            },
+        )
 
 
 def test_black_and_white_modes_write_expected_profile_settings(tmp_path):
@@ -269,6 +440,18 @@ def test_color_mode_omits_black_and_white_parameters_from_report(tmp_path):
         report_row = next(csv.DictReader(report_file))
     assert report_row["vibrance_strength"] == "50"
     assert report_row["saturation_strength"] == "10"
+
+
+def test_raw_discovery_accepts_common_camera_formats_case_insensitively(tmp_path):
+    (tmp_path / "capture.NEF").touch()
+    (tmp_path / "capture.cr3").touch()
+    (tmp_path / ".hidden.ARW").touch()
+    (tmp_path / "preview.jpg").touch()
+
+    assert [path.name for path in discover_raw_files(tmp_path)] == [
+        "capture.cr3",
+        "capture.NEF",
+    ]
 
 
 def test_profile_uses_calibrated_vibrance_and_conditional_highlight_recovery(tmp_path):

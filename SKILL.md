@@ -1,6 +1,6 @@
 ---
 name: "raw-photo-optimizer"
-description: "Automated Sony A6100 RAW (.ARW) development pipeline: sensor-level analysis, PDR-relative decisions (exposure, Fattal DRC, shadow lift, denoise), per-file RawTherapee .pp3 generation and parallel rendering with a full CSV audit log."
+description: "Camera-configurable RAW development pipeline: sensor-level analysis, calibrated PDR-relative decisions, per-file RawTherapee .pp3 generation, parallel rendering, and CSV audit logging. Only Sony ILCE-6100 currently has a measured PDR curve."
 status: proposal
 version: "v7"
 date: "2026-10-19"
@@ -8,13 +8,13 @@ date: "2026-10-19"
 
 # Raw Photo Optimizer 📸
 
-Automated pipeline for developing Sony RAW images (.ARW) with RawTherapee CLI. Each file goes through: **Analysis → Decision → Profile (.pp3) generation → Render → Audit log**. All decisions are derived from linear sensor data and the *measured* Photographic Dynamic Range (PDR) curve of the Sony A6100 sensor, not from fixed absolute thresholds.
+Automated pipeline for developing camera RAW files with RawTherapee CLI. Each file goes through: **Analysis → Decision → Profile (.pp3) generation → Render → Audit log**. Decisions use the measured PDR curve configured for the camera; uncalibrated camera models are rejected rather than processed with another camera's curve.
 
 ## 🛠 Technical Stack
 - **RawTherapee CLI** (`rawtherapee-cli`): rendering engine.
-- **rawpy + NumPy**: linear sensor analysis (black-level subtraction per Bayer channel, percentiles, green-channel mean).
-- **ExifTool**: ISO, camera model, lens model.
-- **PDR curve** (`scripts/pdr_curve.py`): measured PhotonsToPhotos data for the Sony A6100, interpolated in log2(ISO).
+- **rawpy + NumPy**: linear sensor analysis (black-level subtraction and green-channel mean across the camera's CFA tile).
+- **ExifTool**: camera make/model, ISO, and lens model.
+- **PDR curves** (`scripts/pdr_curve.py`): per-camera measured data, interpolated in log2(ISO); currently only the Sony ILCE-6100 is calibrated.
 
 ImageMagick is **not** required (the old preview-based fallback no longer exists; if sensor analysis fails the file is processed with neutral stats).
 
@@ -33,13 +33,13 @@ Resulting settings (all tunable in `CONFIG` inside `optimize_profile.py`):
 - **Shadow Lift** (`[Shadows & Highlights]`): ramps from `headroom_ratio` 1.15 to 1.6 up to Shadows=33 / Highlights=24 (narrow tonal widths 30/70); disabled when `delta_ev > 3.0`. The section is written explicitly for every file.
 - **Highlight Recovery**: enabled when clipping > 0.005% (Hlth 0.85, or 0.90 above 0.5%).
 - **Noise reduction**: continuous ramp by `delta_ev` (Luma ≤ 35, Chroma ≤ 50), ×1.2–1.5 for dark scenes, `Ldetail` 45→65, `Median` only above `delta_ev` 6.0.
-- **Lens correction**: Sony 16-50mm PZ and 55-210mm recognised → lensfun manual profile with distortion, vignetting and CA; otherwise `lfauto`. `[RAW] CA=true` always.
-- **Colour and lens profiles**: Adobe Standard DCP and matching lensfun LCP profile, resolved relative to `templates/`.
+- **Lens correction**: a unique user-provided LCP match is selected from the EXIF lens model; missing or ambiguous matches use RawTherapee `lfauto`. `[RAW] CA=true` always.
+- **Colour and lens profiles**: DCP/LCP files are not published for licensing reasons; users obtain them and place them in `templates/DCP/` and `templates/LCP/` (or corresponding subdirectories under `RAW_PHOTO_PROFILES_DIR`). See `docs/camera-setup.md` for sources and setup.
 
 ## 📋 User Request Template
 To trigger this skill, the user should provide:
 - **Skill to use**: `raw-photo-optimizer`
-- **Input Directory**: `[Path to folder with .ARW files]`
+- **Input Directory**: `[Path to folder with supported RAW files]`
 - **Output Directory**: `[Path to save processed JPGs]`
 - **Task**: "Run RAW optimization pipeline using the raw-photo-optimizer skill" (optionally add `--keep` to preserve profiles or `--log` for a detailed CSV report).
 
@@ -66,11 +66,12 @@ The scripts are NOT standalone executables. They MUST be executed via the Python
 3. **Defaults**: if directories are not specified, the script falls back to `DEFAULT_RAW_DIR` / `DEFAULT_OUTPUT_DIR` defined at the top of `process_raw.py`.
 
 ## 📂 Tooling Architecture
-- `scripts/pdr_curve.py`: PDR reference data, `sensor_pdr_ceiling`, `pdr_delta_ev`, `dr_headroom_ratio`, interpolation helper.
+- `scripts/pdr_curve.py`: loads per-camera JSON calibrations from `templates/PDR/`; cameras without an explicit calibration are rejected.
 - `scripts/analyze_raw.py`: EXIF extraction and sensor-level exposure statistics.
-- `scripts/optimize_profile.py`: `CONFIG` with all calibration constants; generates the per-file `.pp3` and returns the exact values it applied.
+- `scripts/optimize_profile.py`: processing settings, user DCP/LCP lookup, per-file `.pp3` generation, and exact applied values.
 - `scripts/process_raw.py`: orchestrator — parallel rendering (`ProcessPoolExecutor`), decision logic for exposure/DRC, CSV audit log.
-- `templates/`: base `.pp3`, Adobe Standard `.dcp`, and lensfun `.lcp` profiles.
+- `scripts/profile_paths.py`: resolves the profile root and its `PP3/`, `DCP/`, `LCP/`, and `PDR/` subdirectories.
+- `templates/`: profile assets are organized under `PP3/`, `DCP/`, `LCP/`, and `PDR/`; `RAW_PHOTO_PROFILES_DIR` can point to another root with the same layout.
 
 ## 📦 Release Management
 The `release/` directory contains published release artifacts. Do not edit or synchronize its contents during routine development. Update the release bundle only through a separately requested, dedicated release-update command.
