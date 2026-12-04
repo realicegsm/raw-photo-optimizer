@@ -259,21 +259,22 @@ def test_process_raw_adds_bw_suffix_for_bw_modes(
         lambda *_args, **_kwargs: ("", [], {}),
     )
 
+    temporary_directories = []
+
     def fake_subprocess_run(command, **_kwargs):
-        if command[0] == "rm":
-            shutil.rmtree(command[-1], ignore_errors=True)
-        else:
-            temp_output_dir = Path(command[2])
-            (temp_output_dir / "DSC05456.jpg").write_bytes(b"jpeg")
+        temp_output_dir = Path(command[2])
+        temporary_directories.append(temp_output_dir.parent)
+        (temp_output_dir / "DSC05456.jpg").write_bytes(b"jpeg")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(process_raw_module.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(process_raw_module, "run_external", fake_subprocess_run)
 
     result = process_raw_module.process_raw(
         input_raw, tmp_path / "output", bw_mode=bw_mode
     )
 
     assert Path(report_string(result, "output_file")).name == expected_filename
+    assert temporary_directories and not temporary_directories[0].exists()
 
 
 def test_process_raw_lab_mode_is_preserved_by_rawtherapee(

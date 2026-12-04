@@ -1,0 +1,112 @@
+name: Build universal release
+
+on:
+  push:
+    branches:
+      - generalized-camera-lens-release
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build release]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            architecture: arm64
+          - platform: macos-x64
+            runner: macos-15-intel
+            architecture: x64
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            architecture: arm64
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            architecture: x64
+          - platform: windows-arm64
+            runner: windows-11-arm
+            architecture: arm64
+          - platform: windows-x64
+            runner: windows-2022
+            architecture: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          architecture: ${{ matrix.architecture }}
+      - run: python -m pip install -r requirements-release.txt pytest
+      - run: python -m pytest -q tests/test_analyze_raw.py tests/test_pdr_curve.py tests/test_profile.py tests/test_release_runtime.py
+      - run: python -m PyInstaller --clean --onedir --name raw-photo-optimizer scripts/process_raw.py
+      - name: Test and package executable
+        shell: bash
+        run: |
+          executable="dist/raw-photo-optimizer/raw-photo-optimizer"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then executable="$executable.exe"; fi
+          python -m scripts.package_release binary "${{ matrix.platform }}" "$executable" "artifacts/${{ matrix.platform }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platform-${{ matrix.platform }}
+          path: artifacts/${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: actions/checkout@v4
+        with:
+          repository: letmaik/rawpy
+          ref: 2705f5b223c162c3cbc48474fe1a01c3cf09fa4f
+          path: upstream/rawpy
+      - uses: actions/checkout@v4
+        with:
+          repository: LibRaw/LibRaw
+          ref: b93f6e45c194f5df9b02a43b1af9a54b4f41f33f
+          path: upstream/libraw
+      - uses: actions/checkout@v4
+        with:
+          repository: LibRaw/LibRaw-cmake
+          ref: 6e26c9e73677dc04f9eb236a97c6a4dc225ba7e8
+          path: upstream/libraw-cmake
+      - uses: actions/checkout@v4
+        with:
+          repository: mm2/Little-CMS
+          ref: 17eb080324a9f16e0e7ab37bbcda7ae42b946294
+          path: upstream/lcms
+      - uses: actions/checkout@v4
+        with:
+          repository: libjpeg-turbo/libjpeg-turbo
+          ref: af9c1c268520a29adf98cad5138dafe612b3d318
+          path: upstream/jpeg
+      - uses: actions/checkout@v4
+        with:
+          repository: jasper-software/jasper
+          ref: 849888f0a6e76bb440581d5f8c0a947a39e92aa2
+          path: upstream/jasper
+      - name: Archive upstream sources and license notices
+        run: |
+          mkdir -p artifacts/sources
+          for name in libraw libraw-cmake lcms jpeg jasper; do
+            git -C "upstream/$name" archive --format=tar.gz -o "$GITHUB_WORKSPACE/artifacts/sources/$name.tar.gz" HEAD
+          done
+          git -C upstream/rawpy archive --format=tar.gz -o "$GITHUB_WORKSPACE/artifacts/sources/rawpy.tar.gz" HEAD README.md LICENSE LICENSE.LibRaw MANIFEST.in pyproject.toml setup.py rawpy .github/scripts
+      - run: python -m scripts.package_release assemble artifacts raw-photo-optimizer-v0.3.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3
+          path: raw-photo-optimizer-v0.3.zip
+          if-no-files-found: error

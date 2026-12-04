@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 
@@ -9,6 +10,8 @@ def get_profiles_root(configured_root: str | Path | None = None) -> Path:
     root = configured_root or os.environ.get("RAW_PHOTO_PROFILES_DIR")
     if root:
         return Path(root).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent.parent.parent / "templates"
     return Path(__file__).resolve().parent.parent / "templates"
 
 

@@ -1,10 +1,11 @@
-import subprocess
 import sys
 import os
 import shutil
 import argparse
 import csv
 import json
+import tempfile
+from multiprocessing import freeze_support
 from pathlib import Path
 from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -14,6 +15,7 @@ from analyze_raw import get_exif_data, get_exposure_stats_auto
 from optimize_profile import get_profiles_dir, optimize_pp3, CONFIG
 from pdr_curve import dr_headroom_ratio, pdr_delta_ev, resolve_camera_profile
 from profile_paths import get_profile_category_dir
+from external_process import run_external
 
 # --- Default Configuration ---
 RAWTHERAPEE_BIN = os.environ.get("RAWTHERAPEE_BIN", "/usr/local/bin/rawtherapee-cli")
@@ -61,6 +63,7 @@ def optimize_profile(
     keep=False,
     bw_mode: str | None = None,
     camera_make: str | None = None,
+    temp_dir: str | None = None,
 ):
     """Determines the best settings and creates a .pp3 profile via module call."""
     camera_model = CONFIG["general"].get("camera_model") or camera_model
@@ -77,7 +80,7 @@ def optimize_profile(
     if keep:
         out_profile = f"{file_path}.pp3"
     else:
-        out_profile = f"/tmp/opt_{file_id}.pp3"
+        out_profile = str(Path(temp_dir or tempfile.gettempdir()) / f"opt_{file_id}.pp3")
     
     over_pct = float(analysis_stats.get("overexposed_pct", 0.0))
     under_pct = float(analysis_stats.get("underexposed_pct", 0.0))
@@ -310,6 +313,11 @@ def optimize_profile(
 
 def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
     """The full pipeline for one file. Now designed to be run in a process pool."""
+    with tempfile.TemporaryDirectory(prefix="raw-photo-optimizer-") as temp_dir:
+        return _process_raw(file_path, output_dir, keep, bw_mode, temp_dir)
+
+
+def _process_raw(file_path, output_dir, keep, bw_mode, temp_dir):
     file_id = Path(file_path).stem
     print(f"📸 Processing {file_id}...")
     
@@ -406,6 +414,7 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
             keep=keep,
             bw_mode=bw_mode,
             camera_make=camera_make,
+            temp_dir=temp_dir,
         )
     except Exception as e:
         report["reason"] = f"profile optimization error: {e}"
@@ -427,7 +436,7 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_path = Path(output_dir) / f"{output_name}_v{timestamp}.jpg"
     
-    temp_out_dir = Path(f"/tmp/rt_out_{file_id}_{datetime.now().strftime('%S')}")
+    temp_out_dir = Path(temp_dir) / "render"
     temp_out_dir.mkdir(parents=True, exist_ok=True)
     
     try:
@@ -436,8 +445,11 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         # --keep is passed, mirroring the existing sidecar-next-to-the-ARW
         # behavior below rather than always cluttering the output directory.
         rt_output_flag = '-O' if keep else '-o'
-        process = subprocess.run([RAWTHERAPEE_BIN, rt_output_flag, str(temp_out_dir), '-p', profile, '-j95','-js3', '-b8', '-c', str(file_path)], 
-                                capture_output=True, text=True)
+        process = run_external(
+            [RAWTHERAPEE_BIN, rt_output_flag, str(temp_out_dir), '-p', profile,
+             '-j95', '-js3', '-b8', '-c', str(file_path)],
+            capture_output=True, text=True,
+        )
         
         if process.returncode != 0:
             report["reason"] = process.stderr.strip() or "rawtherapee returned non-zero exit code"
@@ -467,7 +479,6 @@ def process_raw(file_path, output_dir, keep=False, bw_mode: str | None = None):
         if not keep and os.path.exists(profile):
             os.remove(profile)
             report["profile"] = ""
-        subprocess.run(['rm', '-rf', str(temp_out_dir)])
         
     return report
 
@@ -591,4 +602,8 @@ def main():
         print(f"🧾 Report saved: {report_path}")
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        sys.stdout.reconfigure(errors="backslashreplace")
+        sys.stderr.reconfigure(errors="backslashreplace")
+    freeze_support()
     main()

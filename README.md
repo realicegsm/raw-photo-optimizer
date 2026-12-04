@@ -38,6 +38,8 @@ raw-photo-optimizer/
 │   ├── calibration.ru.md
 │   ├── camera-setup.md
 │   ├── camera-setup.ru.md
+│   ├── installation.md
+│   ├── installation.ru.md
 │   ├── troubleshooting.md
 │   └── troubleshooting.ru.md
 ├── scripts/
@@ -91,9 +93,11 @@ This keeps the development workflow intact while also preserving a minimal expor
 
 ## Requirements
 
-Before running the pipeline, ensure the following are available:
+The release archive includes standalone executables for macOS, Linux and Windows; Python is not needed to run them. RawTherapee CLI and ExifTool must be installed separately. See [Installation and first run](docs/installation.md) for platform-specific instructions and agent skill installation.
 
-- Python 3.8+
+To run the source checkout, ensure the following are available:
+
+- Python 3.10+ (minimum required by the syntax)
 - `numpy`
 - `rawpy`
 - `exiftool` in `PATH`
@@ -102,7 +106,7 @@ Before running the pipeline, ensure the following are available:
 Install dependencies:
 
 ```bash
-pip install numpy rawpy
+python3 -m pip install numpy rawpy
 ```
 
 ## Camera and lens profiles
@@ -201,11 +205,13 @@ The existing release bundle is maintained separately. DCP/LCP files must be obta
 - [docs/architecture.md](docs/architecture.md)
 - [docs/calibration.md](docs/calibration.md)
 - [docs/camera-setup.md](docs/camera-setup.md)
+- [docs/installation.md](docs/installation.md)
 - [docs/troubleshooting.md](docs/troubleshooting.md)
 - [README.ru.md](README.ru.md)
 - [docs/architecture.ru.md](docs/architecture.ru.md)
 - [docs/calibration.ru.md](docs/calibration.ru.md)
 - [docs/camera-setup.ru.md](docs/camera-setup.ru.md)
+- [docs/installation.ru.md](docs/installation.ru.md)
 - [docs/troubleshooting.ru.md](docs/troubleshooting.ru.md)
 
 ## Important note

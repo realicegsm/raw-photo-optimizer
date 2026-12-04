@@ -38,6 +38,8 @@ raw-photo-optimizer/
 │   ├── calibration.ru.md
 │   ├── camera-setup.md
 │   ├── camera-setup.ru.md
+│   ├── installation.md
+│   ├── installation.ru.md
 │   ├── troubleshooting.md
 │   └── troubleshooting.ru.md
 ├── scripts/
@@ -91,9 +93,11 @@ raw-photo-optimizer/
 
 ## Требования
 
-Перед запуском убедитесь, что установлены:
+Релизный архив содержит автономные программы для macOS, Linux и Windows; Python для их запуска не нужен. RawTherapee CLI и ExifTool устанавливаются отдельно. Инструкции для каждой системы и установка как skill: [Установка и первый запуск](docs/installation.ru.md).
 
-- Python 3.8+
+Для запуска из исходного кода необходимы:
+
+- Python 3.10+ (минимум, необходимый для используемого синтаксиса)
 - `numpy`
 - `rawpy`
 - `exiftool` в `PATH`
@@ -102,7 +106,7 @@ raw-photo-optimizer/
 Установка зависимостей:
 
 ```bash
-pip install numpy rawpy
+python3 -m pip install numpy rawpy
 ```
 
 ## Профили камер и объективов
@@ -202,10 +206,12 @@ release/raw-photo-optimizer/
 - [docs/architecture.md](docs/architecture.md)
 - [docs/calibration.md](docs/calibration.md)
 - [docs/camera-setup.md](docs/camera-setup.md)
+- [docs/installation.md](docs/installation.md)
 - [docs/troubleshooting.md](docs/troubleshooting.md)
 - [docs/architecture.ru.md](docs/architecture.ru.md)
 - [docs/calibration.ru.md](docs/calibration.ru.md)
 - [docs/camera-setup.ru.md](docs/camera-setup.ru.md)
+- [docs/installation.ru.md](docs/installation.ru.md)
 - [docs/troubleshooting.ru.md](docs/troubleshooting.ru.md)
 
 ## Важно

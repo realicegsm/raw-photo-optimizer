@@ -1,9 +1,10 @@
-import subprocess
 import json
 import math
 from pathlib import Path
 import numpy as np
 import rawpy
+
+from external_process import run_external
 
 
 def _dynamic_range_stats(raw_norm, clip_threshold):
@@ -64,7 +65,7 @@ def _green_channel_mask(image_shape, cfa_pattern, color_desc):
 def get_exif_data(file_path):
     """Extracts basic EXIF metadata using exiftool."""
     try:
-        result = subprocess.run(
+        result = run_external(
             [
                 'exiftool', '-j',
                 '-Make', '-Model', '-ISO', '-Aperture', '-ExposureTime', '-LensID', '-LensModel',

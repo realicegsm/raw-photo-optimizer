@@ -1,9 +1,9 @@
 ---
 name: "raw-photo-optimizer"
-description: "Camera-configurable RAW development pipeline: sensor-level analysis, calibrated PDR-relative decisions, per-file RawTherapee .pp3 generation, parallel rendering, and CSV audit logging. Only Sony ILCE-6100 currently has a measured PDR curve."
-status: proposal
-version: "v7"
-date: "2026-10-19"
+description: "Camera-configurable RAW development pipeline: sensor-level analysis, calibrated PDR-relative decisions, per-file RawTherapee .pp3 generation, parallel rendering, and CSV audit logging."
+status: active
+version: "v0.3"
+date: "2026-12-04"
 ---
 
 # Raw Photo Optimizer 📸
@@ -14,7 +14,7 @@ Automated pipeline for developing camera RAW files with RawTherapee CLI. Each fi
 - **RawTherapee CLI** (`rawtherapee-cli`): rendering engine.
 - **rawpy + NumPy**: linear sensor analysis (black-level subtraction and green-channel mean across the camera's CFA tile).
 - **ExifTool**: camera make/model, ISO, and lens model.
-- **PDR curves** (`scripts/pdr_curve.py`): per-camera measured data, interpolated in log2(ISO); currently only the Sony ILCE-6100 is calibrated.
+- **PDR curves** (`scripts/pdr_curve.py`): per-camera measured data, interpolated in log2(ISO); Sony ILCE-6100 and Canon EOS R50 calibrations are supplied.
 
 ImageMagick is **not** required (the old preview-based fallback no longer exists; if sensor analysis fails the file is processed with neutral stats).
 
@@ -44,26 +44,25 @@ To trigger this skill, the user should provide:
 - **Task**: "Run RAW optimization pipeline using the raw-photo-optimizer skill" (optionally add `--keep` to preserve profiles or `--log` for a detailed CSV report).
 
 ## 🚀 Execution Guide for Agents
-**CRITICAL: EXECUTION METHOD**
-The scripts are NOT standalone executables. They MUST be executed via the Python 3 interpreter. Do not attempt to use `chmod +x`.
+Run commands from this skill's root, not from an arbitrary working directory. Release archives contain standalone programs under `bin/<platform>/`; choose the build matching the execution environment, including architecture:
 
-1. **Dependency Check**: verify that `rawtherapee-cli` and `exiftool` are installed, and that Python has `rawpy` and `numpy`. The RawTherapee binary path is set in `scripts/process_raw.py` (`RAWTHERAPEE_BIN`, default `/usr/local/bin/rawtherapee-cli`).
-2. **Command Execution**:
-   `python3 scripts/process_raw.py [input_dir] [output_dir]`
+- macOS: `bin/macos-arm64/raw-photo-optimizer` or `bin/macos-x64/raw-photo-optimizer`
+- Linux: `bin/linux-arm64/raw-photo-optimizer` or `bin/linux-x64/raw-photo-optimizer`
+- Windows: `bin\windows-arm64\raw-photo-optimizer.exe` or `bin\windows-x64\raw-photo-optimizer.exe`
 
-   Process one RAW file:
-   `python3 scripts/process_raw.py /path/to/file.ARW [output_dir]`
+1. **Dependency check**: ExifTool must be in `PATH`. Install RawTherapee CLI separately and set `RAWTHERAPEE_BIN` to its full path; the default is `/usr/local/bin/rawtherapee-cli`, not a search in `PATH`. The standalone binary does not require Python.
+2. **Profile setup**: check the PDR calibration and configured DCP/LCP paths before processing; see `docs/camera-setup.md`. User-supplied DCP and LCP files are not included. The binary must stay in its `bin/<platform>/` directory so it can find the shared `templates/`.
+3. **Execute** the chosen binary with explicit input and output paths, for example on Linux x64:
 
-   Preserve generated profiles for analysis:
-   `python3 scripts/process_raw.py [input_dir] [output_dir] --keep`
+   `./bin/linux-x64/raw-photo-optimizer "/path/to/input" "/path/to/output" --keep --log`
 
-   Write a detailed CSV report into the output directory:
-   `python3 scripts/process_raw.py [input_dir] [output_dir] --log`
+   Input may be one RAW file or a directory. `--keep` can overwrite an existing PP3 beside the input: use a copy when testing. Check the CSV `status` and `reason` as well as output images; process exit status alone is not sufficient.
 
-   Choose one black-and-white conversion mode:
-   `-BW` (channel mixer), `--BW_AVG` (desaturation), or `--BW_LAB` (Luminance Curve chromaticity adjustment).
+   Choose one optional black-and-white conversion mode: `-BW` (channel mixer), `--BW_AVG` (desaturation), or `--BW_LAB` (Luminance Curve chromaticity adjustment).
 
-3. **Defaults**: if directories are not specified, the script falls back to `DEFAULT_RAW_DIR` / `DEFAULT_OUTPUT_DIR` defined at the top of `process_raw.py`.
+4. **Source checkout**: if no `bin/` builds are present, use Python 3.10+ with `rawpy` and `numpy` installed in that Python environment: `python3 scripts/process_raw.py "/path/to/input" "/path/to/output" --keep --log`.
+
+Always supply input and output paths: the script's defaults are machine-specific. See `docs/installation.md` for platform-specific installation.
 
 ## 📂 Tooling Architecture
 - `scripts/pdr_curve.py`: loads per-camera JSON calibrations from `templates/PDR/`; cameras without an explicit calibration are rejected.
@@ -71,13 +70,14 @@ The scripts are NOT standalone executables. They MUST be executed via the Python
 - `scripts/optimize_profile.py`: processing settings, user DCP/LCP lookup, per-file `.pp3` generation, and exact applied values.
 - `scripts/process_raw.py`: orchestrator — parallel rendering (`ProcessPoolExecutor`), decision logic for exposure/DRC, CSV audit log.
 - `scripts/profile_paths.py`: resolves the profile root and its `PP3/`, `DCP/`, `LCP/`, and `PDR/` subdirectories.
+- `scripts/external_process.py`: launches external tools with a compatible library environment in frozen builds.
 - `templates/`: profile assets are organized under `PP3/`, `DCP/`, `LCP/`, and `PDR/`; `RAW_PHOTO_PROFILES_DIR` can point to another root with the same layout.
 
 ## 📦 Release Management
 The `release/` directory contains published release artifacts. Do not edit or synchronize its contents during routine development. Update the release bundle only through a separately requested, dedicated release-update command.
 
 ## ⚠️ Profile Management
-- **Default mode**: profiles are ephemeral — created in `/tmp`, used for the render, deleted afterwards.
+- **Default mode**: profiles are ephemeral — created in a platform temporary directory, used for the render, deleted afterwards.
 - **Keep mode (`--keep`)**: two copies are preserved:
   - the *input* profile as `<filename>.ARW.pp3` next to the RAW (what the pipeline generated; overwritten on every `--keep` run);
   - the *applied* profile as `<output>.pp3` next to the output JPG, copied by RawTherapee itself (`-O`) — includes RawTherapee's own defaults for unset keys. Diffing the two reveals parameters silently ignored after RawTherapee renames sections or keys.
@@ -86,6 +86,6 @@ The `release/` directory contains published release artifacts. Do not edit or sy
 One row per file: raw statistics (`dynamic_range_ev`, `mean_green`, `headroom_ratio`, `percentile_low_0_1`…), every applied value (`exposure_compensation_ev`, `drc_amount`, `drc_anchor`, `drc_dampened`, `exposure_contrast`, `vibrance_strength`, `saturation_strength`, `denoise_*`, `shadow_lift_*`, `lens_profile_applied`…), the selected black-and-white option (`black_and_white_mode`) and its PP3 settings as JSON (`black_and_white_parameters`) when a black-and-white mode is active, a human-readable `decisions_summary` and output paths. Profile settings in the report match the values written to the generated profile.
 
 ## ⚠️ Known Limitations
-- Calibrated for one sensor (A6100) and two lenses; thresholds come from a small manually-graded sample.
+- The default thresholds come from a small manually graded sample, primarily from the A6100; validate results for each camera and lens.
 - Global statistics cannot distinguish intentionally dark scenes (twilight/night) from underexposed ones, or front-lit from back-lit scenes; such frames may need manual correction.
 - White balance and `Brightness` are never adjusted automatically.

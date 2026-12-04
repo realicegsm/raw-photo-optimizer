@@ -11,10 +11,21 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from optimize_profile import CONFIG, determine_lens_profile, optimize_pp3
 from process_raw import discover_raw_files, optimize_profile, write_report
+from profile_paths import get_profiles_root
 
 
 TEMPLATE_PROFILE = ROOT / "templates" / "PP3" / "OpenClaw_a6100_Adobe.pp3"
 LCP_NAME = "TTARTISAN AF 50mm F1.8 Neo.lcp"
+
+
+def test_frozen_profile_root_is_relative_to_executable(tmp_path, monkeypatch):
+    executable = tmp_path / "bin" / "linux-arm64" / "raw-photo-optimizer"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(executable))
+    monkeypatch.delenv("RAW_PHOTO_PROFILES_DIR", raising=False)
+
+    assert get_profiles_root() == tmp_path / "templates"
+    assert get_profiles_root(tmp_path / "custom") == tmp_path / "custom"
 
 
 @pytest.fixture(autouse=True)

@@ -2,13 +2,14 @@
 
 ## 1. RawTherapee не найден
 
-Проверьте, что бинарный файл доступен в `PATH` или что путь в `scripts/process_raw.py` задан корректно.
+The script defaults to `/usr/local/bin/rawtherapee-cli` and does not search `PATH`. If the CLI is installed elsewhere, set its full path using `RAWTHERAPEE_BIN`:
 
-```python
-RAWTHERAPEE_BIN = "/usr/local/bin/rawtherapee-cli"
+```bash
+export RAWTHERAPEE_BIN="/full/path/to/rawtherapee-cli"
+"$RAWTHERAPEE_BIN" -v
 ```
 
-Если CLI установлен в другом месте, обновите этот путь перед запуском.
+If `command -v rawtherapee-cli` prints a path, you can use it for this variable. See [Installation](installation.md).
 
 ---
 
@@ -17,7 +18,7 @@ RAWTHERAPEE_BIN = "/usr/local/bin/rawtherapee-cli"
 Установите зависимости:
 
 ```bash
-pip install numpy rawpy
+python -m pip install numpy rawpy
 ```
 
 ---
