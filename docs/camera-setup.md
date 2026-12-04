@@ -2,7 +2,7 @@
 
 Each camera needs its own measured **ISO → photographic dynamic range (PDR), EV** calibration. This is not an exposure settings table or EXIF metadata: use measurements for the exact camera model. Users supply their own camera DCP and lens LCP profiles.
 
-**DCP/LCP files are not published in the repository for licensing reasons.** Obtain them yourself, check the provider's terms, and create `templates/DCP/` and `templates/LCP/` locally if needed. These files are ignored by Git.
+**DCP/LCP files are not published in the repository for licensing reasons.** Obtain them yourself, check the provider's terms, and add them locally to `templates/DCP/` and `templates/LCP/`. The directories are tracked, but these files are ignored by Git.
 
 ## 1. Inspect EXIF
 

@@ -51,8 +51,8 @@ raw-photo-optimizer/
 │   │   ├── OpenClaw_a6100_Adobe.pp3
 │   │   ├── OpenClaw_Base.pp3
 │   │   └── ...
-│   ├── DCP/  (user-supplied, not published)
-│   ├── LCP/  (user-supplied, not published)
+│   ├── DCP/  (place user-supplied profiles here)
+│   ├── LCP/  (place user-supplied profiles here)
 │   └── PDR/
 │       └── sony_ilce_6100.json
 ├── tests/
@@ -111,7 +111,7 @@ Each camera has a JSON calibration file in `templates/PDR/`. Its `make` and `mod
 
 Organize profile assets under `templates/PP3/`, `DCP/`, and `LCP/`. Camera DCP and lens LCP files are user-provided. Set `RAW_PHOTO_PROFILES_DIR` or `CONFIG["general"]["profiles_dir"]` to use another root with the same subdirectories. A matching `preferred_lcp` takes precedence; otherwise, a unique LCP filename match is selected automatically from the EXIF lens model. Missing or ambiguous matches use RawTherapee's `lfauto` mode.
 
-**DCP and LCP files are not published in the repository for licensing reasons.** Obtain them yourself from your camera or lens manufacturer, profiles installed with RawTherapee, or [Adobe DNG Converter as described by RawPedia](https://rawpedia.pixls.us/how_to_get_lcp_and_dcp_profiles/), subject to their terms. Availability varies by model. Create `templates/DCP/` and `templates/LCP/` if needed and add your files locally; Git ignores these formats.
+**DCP and LCP files are not published in the repository for licensing reasons.** Obtain them yourself from your camera or lens manufacturer, profiles installed with RawTherapee, or [Adobe DNG Converter as described by RawPedia](https://rawpedia.pixls.us/how_to_get_lcp_and_dcp_profiles/), subject to their terms. Availability varies by model. Add your files locally to `templates/DCP/` and `templates/LCP/`; Git tracks the directories but ignores these profile formats.
 
 The supplied Sony and Canon PDR JSON files name specific DCPs, and Canon also names a preferred LCP. Install matching files under those exact names or edit the corresponding JSON: remove `dcp_profile` to use RawTherapee `(embedded)`, and remove `preferred_lcp` if not available. Otherwise, a configured missing profile can cause an error. `lfauto` does not guarantee a matching Lensfun correction exists.
 
