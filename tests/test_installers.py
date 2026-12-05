@@ -340,3 +340,52 @@ Add-Type -TypeDefinition $source.Value
 """
     result = subprocess.run([pwsh, "-NoProfile", "-Command", compile_script], env=env, text=True, capture_output=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_powershell_rawtherapee_discovery(tmp_path):
+    pwsh = os.environ.get("INSTALLER_TEST_PWSH") or shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("PowerShell is unavailable")
+    program_files = tmp_path / "Program Files"
+    executable = program_files / "RawTherapee/5.13/rawtherapee-cli.exe"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    custom = tmp_path / "custom/rawtherapee-cli.exe"
+    custom.parent.mkdir()
+    custom.touch()
+    local_appdata = tmp_path / "LocalAppData"
+    local_appdata.mkdir()
+    env = os.environ.copy()
+    env.update(
+        TEST_INSTALLER=str(ROOT / "install-windows.ps1"),
+        ProgramFiles=str(program_files),
+        LOCALAPPDATA=str(local_appdata),
+        TEST_CUSTOM=str(custom),
+    )
+    env.pop("RAWTHERAPEE_BIN", None)
+    env.pop("ProgramFiles(x86)", None)
+    script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$script:RawTherapeeSelectedPath = $null
+$script:registered = $null
+$script:reads = 0
+function Get-RawTherapeeRegisteredPaths { if ($script:registered) { $script:registered } }
+function Read-Host([string] $Prompt) { $script:reads++; return '2' }
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:TEST_INSTALLER, [ref]$null, [ref]$null)
+$definition = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Find-RawTherapee' }, $true)[0]
+Invoke-Expression $definition.Extent.Text
+$expected = Join-Path $env:ProgramFiles 'RawTherapee/5.13/rawtherapee-cli.exe'
+if ((Find-RawTherapee) -ne $expected -or $script:reads -ne 0) { throw 'Versioned installation was not detected automatically' }
+$second = Join-Path $env:ProgramFiles 'RawTherapee/5.12/rawtherapee-cli.exe'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $second) | Out-Null
+New-Item -ItemType File -Path $second | Out-Null
+if ((Find-RawTherapee) -ne $expected -or (Find-RawTherapee) -ne $expected -or $script:reads -ne 1) { throw 'Multiple-version selection was not retained' }
+$script:RawTherapeeSelectedPath = $null
+$script:registered = $env:TEST_CUSTOM
+if ((Find-RawTherapee) -ne $env:TEST_CUSTOM) { throw 'Registered installation was not detected' }
+$env:RAWTHERAPEE_BIN = $expected
+if ((Find-RawTherapee) -ne $expected) { throw 'RAWTHERAPEE_BIN did not take precedence' }
+"""
+    result = subprocess.run([pwsh, "-NoProfile", "-Command", script], env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr

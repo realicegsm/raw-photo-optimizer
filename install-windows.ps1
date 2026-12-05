@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$script:RawTherapeeSelectedPath = $null
 
 if ($env:OS -ne 'Windows_NT') {
     throw 'This installer is for Windows.'
@@ -24,6 +25,27 @@ function Find-Executable([string] $Name, [string[]] $Paths) {
     return $null
 }
 
+function Get-RawTherapeeRegisteredPaths {
+    foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+        foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+            $key = $null
+            try {
+                $key = $base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\rawtherapee-cli.exe')
+                if ($key) {
+                    $value = $key.GetValue('')
+                    if ($value -is [string] -and $value.Trim()) {
+                        [Environment]::ExpandEnvironmentVariables($value.Trim().Trim('"'))
+                    }
+                }
+            } finally {
+                if ($key) { $key.Dispose() }
+                $base.Dispose()
+            }
+        }
+    }
+}
+
 function Find-RawTherapee {
     if ($env:RAWTHERAPEE_BIN) {
         if (-not (Test-Path -LiteralPath $env:RAWTHERAPEE_BIN -PathType Leaf)) {
@@ -31,11 +53,46 @@ function Find-RawTherapee {
         }
         return $env:RAWTHERAPEE_BIN
     }
-    $paths = @()
-    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-        if ($root) { $paths += Join-Path $root 'RawTherapee\rawtherapee-cli.exe' }
+    if ($script:RawTherapeeSelectedPath -and (Test-Path -LiteralPath $script:RawTherapeeSelectedPath -PathType Leaf)) {
+        return $script:RawTherapeeSelectedPath
     }
-    return Find-Executable 'rawtherapee-cli.exe' $paths
+    foreach ($path in @(Get-RawTherapeeRegisteredPaths)) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    $command = Get-Command 'rawtherapee-cli.exe' -CommandType Application -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+
+    $paths = @{}
+    foreach ($root in @($env:ProgramFiles, $env:ProgramW6432, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
+        if (-not $root) { continue }
+        $directory = Join-Path $root 'RawTherapee'
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) { continue }
+        $candidates = @((Join-Path $directory 'rawtherapee-cli.exe'))
+        foreach ($version in @(Get-ChildItem -LiteralPath $directory -Directory -ErrorAction Stop)) {
+            $candidates += Join-Path $version.FullName 'rawtherapee-cli.exe'
+        }
+        foreach ($candidate in $candidates) {
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                $path = (Resolve-Path -LiteralPath $candidate).Path
+                $paths[$path] = $true
+            }
+        }
+    }
+    $found = @($paths.Keys | Sort-Object)
+    if ($found.Count -eq 1) { return $found[0] }
+    if ($found.Count -gt 1) {
+        Write-Host 'Multiple RawTherapee installations found:'
+        for ($i = 0; $i -lt $found.Count; $i++) {
+            Write-Host "  $($i + 1)) $($found[$i])"
+        }
+        do {
+            $choice = Read-Host "Choose RawTherapee [1-$($found.Count)]"
+            $number = 0
+        } until ([int]::TryParse($choice, [ref]$number) -and $number -ge 1 -and $number -le $found.Count)
+        $script:RawTherapeeSelectedPath = $found[$number - 1]
+        return $script:RawTherapeeSelectedPath
+    }
+    return $null
 }
 
 function Find-ExifTool {
@@ -351,7 +408,11 @@ if ($installSkill) {
 
 $platform = Get-WindowsPlatform
 Install-Dependencies
-$raw = Get-RequiredExecutable 'RawTherapee CLI' (Find-RawTherapee)
+$raw = Find-RawTherapee
+if (-not $raw) {
+    throw 'RawTherapee CLI could not be located. Check that the WinGet installation completed successfully and rerun the installer.'
+}
+$raw = (Resolve-Path -LiteralPath $raw).Path
 $exif = Get-RequiredExecutable 'ExifTool' (Find-ExifTool)
 & $exif -ver | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'ExifTool failed to start.' }
