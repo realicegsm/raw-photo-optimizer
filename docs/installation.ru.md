@@ -2,21 +2,26 @@
 
 ## Интерактивные установщики
 
-Скачайте и запустите самостоятельный установщик для своей ОС (клонировать репозиторий не нужно):
+Запустите самостоятельный установщик для своей ОС (клонировать репозиторий не нужно):
+
+#### macOS
 
 ```bash
-# macOS
-curl -fL -o install-macos.sh https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-macos.sh && bash install-macos.sh
-# Linux
-curl -fL -o install-linux.sh https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-linux.sh && bash install-linux.sh
+curl -fsSL https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-macos.sh | bash
 ```
 
+#### Linux / WSL2
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-linux.sh | bash
+```
+
+#### Windows (native)
+
+Выполните в PowerShell:
+
 ```powershell
-# Windows PowerShell
-try {
-    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-windows.ps1 -OutFile install-windows.ps1
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1
-} catch { Write-Error $_ }
+iex (irm https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-windows.ps1)
 ```
 
 Также можно запустить соответствующий файл из checkout проекта. Выберите CLI, skill агента или оба варианта: установщик определит x64/ARM64, скачает подходящий архив последнего релиза GitHub и проверит SHA-256. Недостающие зависимости устанавливаются после подтверждения: через Homebrew на macOS, apt/dnf/pacman на Debian/Ubuntu, Fedora или Arch и WinGet на Windows. Может понадобиться подтверждение администратора. При отсутствии пакетного менеджера следуйте подсказкам. Для Linux требуется glibc 2.35 или новее.

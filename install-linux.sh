@@ -9,7 +9,7 @@ die() {
 confirm() {
     local answer
     while true; do
-        read -r -p "$1 [y/n]: " answer || die "Input cancelled"
+        read -r -p "$1 [y/n]: " answer <&3 || die "Input cancelled"
         case "$answer" in
             y|Y|yes|YES) return 0 ;;
             n|N|no|NO) return 1 ;;
@@ -20,10 +20,9 @@ confirm() {
 
 choose_installation() {
     local choice
-    [ -t 0 ] || die "Run the installer interactively"
     printf 'Install: 1) command-line tool  2) agent skill  3) both\n'
     while true; do
-        read -r -p 'Choice [1/2/3]: ' choice || die "Input cancelled"
+        read -r -p 'Choice [1/2/3]: ' choice <&3 || die "Input cancelled"
         case "$choice" in
             1) install_cli=1; install_skill=0; break ;;
             2) install_cli=0; install_skill=1; break ;;
@@ -65,7 +64,7 @@ AGENTS
             printf '  %s) [%s] %s\n' "$((index + 1))" "$mark" "${agent_names[index]}"
             index=$((index + 1))
         done
-        read -r -p 'Selection: ' answer || die "Input cancelled"
+        read -r -p 'Selection: ' answer <&3 || die "Input cancelled"
         [ -n "$answer" ] || break
         case "$answer" in
             [1-7]) index=$((answer - 1)) ;;
@@ -295,6 +294,11 @@ LAUNCHER
 
 run_installation() {
     local skill_destination cli_parent cli_destination="$HOME/.local/share/raw-photo-optimizer"
+    if [ -t 0 ]; then
+        exec 3<&0
+    elif ! { exec 3</dev/tty; } 2>/dev/null; then
+        die "Run the installer from an interactive terminal"
+    fi
     choose_installation
     resolve_arch
     platform="$platform_os-$arch"
@@ -307,7 +311,7 @@ run_installation() {
         skill_destination="$skill_parent/raw-photo-optimizer"
         [ "$skill_destination" != "$cli_parent/raw-photo-optimizer" ] || die "Skill and CLI destinations must differ"
     fi
-    prepare_dependencies
+    prepare_dependencies <&3
     find_rawtherapee
     [ -n "$rawtherapee" ] || die "RawTherapee CLI not found; set RAWTHERAPEE_BIN to its executable"
     exiftool=$(command -v exiftool) || die "ExifTool is not available in PATH"

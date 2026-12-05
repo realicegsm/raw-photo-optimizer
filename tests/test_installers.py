@@ -2,11 +2,14 @@ import hashlib
 import io
 import json
 import os
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -35,7 +38,7 @@ def installer(tmp_path):
         path.chmod(0o755)
         return path
 
-    executable("curl", 'while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *api.github.com*) api=1; shift ;; *) shift ;; esac; done\nif [ "${api:-0}" = 1 ]; then cp "$TEST_METADATA" "$out"; else cp "$TEST_ARCHIVE" "$out"; fi')
+    executable("curl", 'while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *example.invalid*) cat "$TEST_INSTALLER"; exit ;; *api.github.com*) api=1; shift ;; *) shift ;; esac; done\nif [ "${api:-0}" = 1 ]; then cp "$TEST_METADATA" "$out"; else cp "$TEST_ARCHIVE" "$out"; fi')
     executable("uname", 'case "$1" in -s) echo "$TEST_OS" ;; -m) echo x86_64 ;; esac')
     executable("getconf", 'echo "glibc 2.35"')
     executable("exiftool", 'echo 13.00')
@@ -49,7 +52,7 @@ def installer(tmp_path):
         TEST_ARCHIVE=str(tmp_path / "asset"),
     )
 
-    def run(os_name, choice, answers="", bad_digest=False):
+    def run(os_name, choice, answers="", bad_digest=False, via_pipe=False):
         platform = f"{os_name}-x64"
         script = tmp_path / f"install-{os_name}.sh"
         shutil.copyfile(ROOT / script.name, script)
@@ -90,6 +93,33 @@ def installer(tmp_path):
             }],
         }))
         env["TEST_OS"] = "Linux" if os_name == "linux" else "Darwin"
+        env["TEST_INSTALLER"] = str(script)
+        if via_pipe:
+            pid, master = pty.fork()
+            if pid == 0:
+                os.execvpe("bash", ["bash", "-c", "curl -fsSL https://example.invalid/installer.sh | bash"], env)
+            output = bytearray()
+            try:
+                os.write(master, (choice + "\n" + answers).encode())
+                deadline = time.monotonic() + 30
+                while True:
+                    if time.monotonic() >= deadline:
+                        os.kill(pid, signal.SIGKILL)
+                        os.waitpid(pid, 0)
+                        raise AssertionError(f"Installer timed out: {output.decode(errors='replace')}")
+                    if select.select([master], [], [], 0.1)[0]:
+                        try:
+                            chunk = os.read(master, 65536)
+                        except OSError:
+                            chunk = b""
+                        if not chunk:
+                            _, status = os.waitpid(pid, 0)
+                            break
+                        output.extend(chunk)
+            finally:
+                os.close(master)
+            return os.waitstatus_to_exitcode(status), output.decode(errors="replace"), env
+
         master, slave = pty.openpty()
         try:
             process = subprocess.Popen(
@@ -98,7 +128,11 @@ def installer(tmp_path):
             )
             os.close(slave)
             os.write(master, (choice + "\n" + answers).encode())
-            output, _ = process.communicate(timeout=30)
+            try:
+                output, _ = process.communicate(timeout=30)
+            except subprocess.TimeoutExpired as exc:
+                process.kill()
+                raise AssertionError(f"Installer timed out: {exc.output!r}") from exc
         finally:
             os.close(master)
         return process.returncode, output.decode(errors="replace"), env
@@ -150,6 +184,40 @@ def test_checksum_mismatch_does_not_install(installer):
     assert status != 0
     assert "SHA-256 mismatch" in output
     assert not (home / ".local/share/raw-photo-optimizer").exists()
+
+
+@pytest.mark.parametrize("os_name", ["linux", "macos"])
+def test_piped_installer_reads_all_prompts_from_terminal(installer, os_name):
+    home, run = installer
+    old = home / ".copilot/skills/raw-photo-optimizer"
+    old.mkdir(parents=True)
+    (old / "user-profile").write_text("preserved")
+    status, output, _ = run(os_name, "2", "1\n\ny\n", via_pipe=True)
+    assert status == 0, output
+    assert old.is_symlink()
+    assert old.resolve() == home / ".agents/skills/raw-photo-optimizer"
+    backups = list((home / ".copilot/.raw-photo-optimizer-backups").glob("raw-photo-optimizer.backup-*"))
+    assert len(backups) == 1
+    assert (backups[0] / "user-profile").read_text() == "preserved"
+
+
+@pytest.mark.parametrize("os_name", ["linux", "macos"])
+def test_piped_installer_requires_terminal(tmp_path, os_name):
+    uname = tmp_path / "uname"
+    uname.write_text(f"#!/bin/sh\nprintf '%s\\n' {'Linux' if os_name == 'linux' else 'Darwin'}\n")
+    uname.chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = f"{tmp_path}:{os.environ['PATH']}"
+    result = subprocess.run(
+        ["bash"],
+        input=(ROOT / f"install-{os_name}.sh").read_text(),
+        text=True,
+        capture_output=True,
+        start_new_session=True,
+        env=env,
+    )
+    assert "Run the installer from an interactive terminal" in result.stderr
+    assert result.returncode != 0
 
 
 @pytest.mark.parametrize("os_name", ["linux", "macos"])

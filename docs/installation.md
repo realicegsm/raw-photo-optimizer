@@ -2,21 +2,26 @@
 
 ## Interactive installers
 
-Download and run the standalone installer for your operating system (no checkout is required):
+Run the standalone installer for your operating system (no checkout is required):
+
+#### macOS
 
 ```bash
-# macOS
-curl -fL -o install-macos.sh https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-macos.sh && bash install-macos.sh
-# Linux
-curl -fL -o install-linux.sh https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-linux.sh && bash install-linux.sh
+curl -fsSL https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-macos.sh | bash
 ```
 
+#### Linux / WSL2
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-linux.sh | bash
+```
+
+#### Windows (native)
+
+Run in PowerShell:
+
 ```powershell
-# Windows PowerShell
-try {
-    Invoke-WebRequest -UseBasicParsing -ErrorAction Stop -Uri https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-windows.ps1 -OutFile install-windows.ps1
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-windows.ps1
-} catch { Write-Error $_ }
+iex (irm https://raw.githubusercontent.com/realicegsm/raw-photo-optimizer/generalized-camera-lens-release/install-windows.ps1)
 ```
 
 Alternatively, run the corresponding file from a checkout. Choose the CLI, an agent skill, or both; the installer detects x64/ARM64, downloads the latest matching GitHub release and verifies its SHA-256. It asks before installing missing dependencies: Homebrew on macOS, apt/dnf/pacman on Debian/Ubuntu, Fedora or Arch, and WinGet on Windows. Administrator approval may be needed. If a package manager is missing, follow the prompted instructions. Linux requires glibc 2.35 or newer.
