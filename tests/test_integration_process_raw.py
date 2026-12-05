@@ -3,6 +3,7 @@ import json
 import math
 import os
 import shutil
+import site
 import subprocess
 import sys
 from concurrent.futures import Future
@@ -19,6 +20,37 @@ OUTPUT_DIR = ROOT / "examples" / "sample_output"
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import process_raw as process_raw_module
+
+
+def test_default_and_explicit_directories(tmp_path: Path) -> None:
+    home = tmp_path / "user home"
+    default_input = home / "Documents" / "Raw"
+    default_input.mkdir(parents=True)
+    env = os.environ.copy()
+    env.update(HOME=str(home), USERPROFILE=str(home), PYTHONIOENCODING="utf-8")
+    env["PYTHONPATH"] = os.pathsep.join(
+        [site.getusersitepackages(), env.get("PYTHONPATH", "")]
+    )
+
+    def run(*paths: Path) -> str:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), *(str(path) for path in paths)],
+            env=env, text=True, capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    output = run()
+    assert f"Input Directory: {default_input}" in output
+    assert f"Output Directory: {default_input / 'Processed'}" in output
+    custom_input = tmp_path / "custom input"
+    custom_input.mkdir()
+    custom_output = tmp_path / "custom output"
+    output = run(custom_input, custom_output)
+    assert f"Input Directory: {custom_input}" in output
+    assert f"Output Directory: {custom_output}" in output
+    output = run(custom_input)
+    assert f"Output Directory: {default_input / 'Processed'}" in output
 
 
 def test_main_processes_single_input_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

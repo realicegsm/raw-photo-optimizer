@@ -30,6 +30,8 @@ On Windows, the installer locates RawTherapee through its registered path, `PATH
 
 The CLI is installed in `~/.local/share/raw-photo-optimizer` on macOS/Linux or `%LOCALAPPDATA%\raw-photo-optimizer` on Windows; the installer offers to add its launcher to your user PATH. The skill is installed once in `~/.agents/skills/raw-photo-optimizer`. The installer detects GitHub Copilot, Claude Code, OpenAI Codex, Gemini CLI, Cursor, OpenClaw and Hermes by their standard home configuration directories and displays a checkbox-style menu: enter numbers to toggle agents, then press Enter. It links the shared skill into each selected agent's `skills` directory. Custom agent homes and workspaces are not detected. Windows tries a directory junction if a symbolic link cannot be created.
 
+When input and output paths are omitted, the program uses `Documents/Raw` and `Documents/Raw/Processed` under the current user's home directory. This is the literal `Documents` folder, not a redirected system Documents location. If only the input is specified, the output still defaults to the home directory location; provide both paths to use different locations. Create the input folder before running.
+
 Existing installations and launchers require confirmation and are backed up; existing `templates/` files are preserved. Skill backups are kept in `.raw-photo-optimizer-backups` beside the corresponding `skills` directory, outside agent discovery. Conflicting agent skills are replaced only with confirmation and retained as backups; their templates are not automatically merged. The installed runner configures `RAWTHERAPEE_BIN` and ExifTool's PATH for that installation. Obtain DCP/LCP profiles separately as described below.
 
 ## Release archives

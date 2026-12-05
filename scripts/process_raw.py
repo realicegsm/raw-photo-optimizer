@@ -19,8 +19,8 @@ from external_process import run_external
 
 # --- Default Configuration ---
 RAWTHERAPEE_BIN = os.environ.get("RAWTHERAPEE_BIN", "/usr/local/bin/rawtherapee-cli")
-DEFAULT_RAW_DIR = "/Users/realice/Documents/Raw"
-DEFAULT_OUTPUT_DIR = "/Users/realice/Documents/Raw/Processed"
+DEFAULT_RAW_DIR = str(Path.home() / "Documents" / "Raw")
+DEFAULT_OUTPUT_DIR = str(Path(DEFAULT_RAW_DIR) / "Processed")
 MAX_WORKERS = os.cpu_count() # Use all available cores
 RAW_EXTENSIONS = {
     ".3fr", ".ari", ".arw", ".bay", ".cap", ".cr2", ".cr3", ".crw",
@@ -507,8 +507,8 @@ def write_report(report_path, rows):
 
 def main():
     parser = argparse.ArgumentParser(description="Raw Photo Optimizer Pipeline")
-    parser.add_argument("input_dir", nargs="?", default=DEFAULT_RAW_DIR, help="Input directory with RAW files or a single RAW file")
-    parser.add_argument("output_dir", nargs="?", default=DEFAULT_OUTPUT_DIR, help="Output directory for JPGs")
+    parser.add_argument("input_dir", nargs="?", default=DEFAULT_RAW_DIR, help="Input directory with RAW files or a single RAW file (default: %(default)s)")
+    parser.add_argument("output_dir", nargs="?", default=DEFAULT_OUTPUT_DIR, help="Output directory for JPGs (default: %(default)s)")
     parser.add_argument("--keep", action="store_true", help="Keep generated .pp3 profiles in the input directory")
     parser.add_argument("--log", action="store_true", help="Write a CSV processing report to the output directory")
     bw_group = parser.add_mutually_exclusive_group()

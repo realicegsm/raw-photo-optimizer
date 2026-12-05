@@ -64,7 +64,7 @@ The Python source archive has no `bin/` builds; use the Python instructions in s
 
 4. **Python source**: if no `bin/` builds are present, use Python 3.10+ with dependencies installed using `python -m pip install -r requirements.txt` in that Python environment: `python scripts/process_raw.py "/path/to/input" "/path/to/output" --keep --log`.
 
-Always supply input and output paths: the script's defaults are machine-specific. See `docs/installation.md` for platform-specific installation.
+When paths are omitted, the input defaults to `~/Documents/Raw` and the output to `~/Documents/Raw/Processed` under the current user's home directory. Supply both paths explicitly when different locations are intended. See `docs/installation.md` for platform-specific installation.
 
 ## 📂 Tooling Architecture
 - `scripts/pdr_curve.py`: loads per-camera JSON calibrations from `templates/PDR/`; cameras without an explicit calibration are rejected.
