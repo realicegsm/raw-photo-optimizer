@@ -1,8 +1,10 @@
 # Installation and first run
 
-## Release archive
+## Release archives
 
-Download `raw-photo-optimizer-v0.3.zip` from the [releases page](https://github.com/realicegsm/raw-photo-optimizer/releases). The single archive contains separate executables for macOS, Linux and Windows on x64 and ARM64. Running them does not require Python. Install RawTherapee CLI and ExifTool separately. This is a command-line program, not a graphical application.
+Download the archive for your operating system and architecture from the [releases page](https://github.com/realicegsm/raw-photo-optimizer/releases). Separate standalone builds are available for macOS, Linux and Windows on x64 and ARM64; running them does not require Python. Install RawTherapee CLI and ExifTool separately. This is a command-line program, not a graphical application.
+
+The separate `raw-photo-optimizer-v0.3-python.zip` contains Python scripts without binaries. It requires Python 3.10+ and compatible `numpy` and `rawpy`; see the installation instructions inside that archive.
 
 Extract the entire archive and keep its layout: executables are in `bin/<platform>/` and shared profiles in `templates/`. Do not move an executable without the other directories. Replace the example paths below with your own.
 
@@ -17,10 +19,10 @@ Licenses for bundled components are in `third-party-licenses/`; rawpy, LibRaw an
    brew install exiftool
    ```
 
-2. Extract the archive and open its directory:
+2. Extract the archive and open its directory. This example uses Apple Silicon; for Intel use `raw-photo-optimizer-v0.3-macos-x64.zip`:
 
    ```bash
-   unzip raw-photo-optimizer-v0.3.zip
+   unzip raw-photo-optimizer-v0.3-macos-arm64.zip
    cd raw-photo-optimizer
    ```
 
@@ -53,10 +55,10 @@ Licenses for bundled components are in `third-party-licenses/`; rawpy, LibRaw an
    sudo apt install rawtherapee libimage-exiftool-perl unzip
    ```
 
-2. Extract the archive, check dependencies, and set the CLI path:
+2. Extract the TGZ archive, check dependencies, and set the CLI path. This example uses x64; for ARM64 use `raw-photo-optimizer-v0.3-linux-arm64.tgz`:
 
    ```bash
-   unzip raw-photo-optimizer-v0.3.zip
+   tar -xzf raw-photo-optimizer-v0.3-linux-x64.tgz
    cd raw-photo-optimizer
    exiftool -ver
    command -v rawtherapee-cli
@@ -78,10 +80,10 @@ Licenses for bundled components are in `third-party-licenses/`; rawpy, LibRaw an
 ### Windows
 
 1. Install [RawTherapee](https://rawtherapee.com/downloads/) and [ExifTool](https://exiftool.org/). Add the ExifTool directory to `PATH` and ensure its executable is named `exiftool.exe`. Install versions compatible with your system.
-2. In PowerShell, extract the archive and open its directory:
+2. In PowerShell, extract the archive and open its directory. This example uses x64; for ARM64 use `raw-photo-optimizer-v0.3-windows-arm64.zip`:
 
    ```powershell
-   Expand-Archive .\raw-photo-optimizer-v0.3.zip -DestinationPath .
+   Expand-Archive .\raw-photo-optimizer-v0.3-windows-x64.zip -DestinationPath .
    Set-Location .\raw-photo-optimizer
    Get-Command exiftool
    $env:RAWTHERAPEE_BIN = "C:\Program Files\RawTherapee\rawtherapee-cli.exe"

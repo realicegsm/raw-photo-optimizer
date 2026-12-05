@@ -22,6 +22,8 @@ This project combines:
 
 ## Project structure
 
+The tree below describes the source checkout; release archives contain only the files needed for their distribution.
+
 ```text
 raw-photo-optimizer/
 ├── README.md
@@ -93,7 +95,7 @@ This keeps the development workflow intact while also preserving a minimal expor
 
 ## Requirements
 
-The release archive includes standalone executables for macOS, Linux and Windows; Python is not needed to run them. RawTherapee CLI and ExifTool must be installed separately. See [Installation and first run](docs/installation.md) for platform-specific instructions and agent skill installation.
+Separate release archives provide standalone executables for macOS, Linux and Windows on x64 and ARM64; Python is not needed to run them. A separate Python source archive is also available. RawTherapee CLI and ExifTool must be installed separately. See [Installation and first run](docs/installation.md) for platform-specific instructions and agent skill installation.
 
 To run the source checkout, ensure the following are available:
 
@@ -184,7 +186,7 @@ These values drive:
 
 ## Release bundle
 
-The release bundle is stored in:
+In the source repository, the local release bundle is stored in:
 
 ```text
 release/raw-photo-optimizer/

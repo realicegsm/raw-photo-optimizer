@@ -44,11 +44,13 @@ To trigger this skill, the user should provide:
 - **Task**: "Run RAW optimization pipeline using the raw-photo-optimizer skill" (optionally add `--keep` to preserve profiles or `--log` for a detailed CSV report).
 
 ## 🚀 Execution Guide for Agents
-Run commands from this skill's root, not from an arbitrary working directory. Release archives contain standalone programs under `bin/<platform>/`; choose the build matching the execution environment, including architecture:
+Run commands from this skill's root, not from an arbitrary working directory. Each platform release archive contains only its matching standalone build under `bin/<platform>/`; choose the archive matching the execution environment, including architecture:
 
 - macOS: `bin/macos-arm64/raw-photo-optimizer` or `bin/macos-x64/raw-photo-optimizer`
 - Linux: `bin/linux-arm64/raw-photo-optimizer` or `bin/linux-x64/raw-photo-optimizer`
 - Windows: `bin\windows-arm64\raw-photo-optimizer.exe` or `bin\windows-x64\raw-photo-optimizer.exe`
+
+The Python source archive has no `bin/` builds; use the Python instructions in step 4 instead.
 
 1. **Dependency check**: ExifTool must be in `PATH`. Install RawTherapee CLI separately and set `RAWTHERAPEE_BIN` to its full path; the default is `/usr/local/bin/rawtherapee-cli`, not a search in `PATH`. The standalone binary does not require Python.
 2. **Profile setup**: check the PDR calibration and configured DCP/LCP paths before processing; see `docs/camera-setup.md`. User-supplied DCP and LCP files are not included. The binary must stay in its `bin/<platform>/` directory so it can find the shared `templates/`.
@@ -60,7 +62,7 @@ Run commands from this skill's root, not from an arbitrary working directory. Re
 
    Choose one optional black-and-white conversion mode: `-BW` (channel mixer), `--BW_AVG` (desaturation), or `--BW_LAB` (Luminance Curve chromaticity adjustment).
 
-4. **Source checkout**: if no `bin/` builds are present, use Python 3.10+ with `rawpy` and `numpy` installed in that Python environment: `python3 scripts/process_raw.py "/path/to/input" "/path/to/output" --keep --log`.
+4. **Python source**: if no `bin/` builds are present, use Python 3.10+ with dependencies installed using `python -m pip install -r requirements.txt` in that Python environment: `python scripts/process_raw.py "/path/to/input" "/path/to/output" --keep --log`.
 
 Always supply input and output paths: the script's defaults are machine-specific. See `docs/installation.md` for platform-specific installation.
 

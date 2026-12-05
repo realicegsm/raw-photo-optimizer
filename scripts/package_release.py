@@ -96,52 +96,87 @@ def package_binary(platform, executable, output):
             archive.add(licenses, arcname=f"third-party-licenses/{platform}")
 
 
-def assemble(artifacts, output):
+def copy_common(root, *, python_only=False):
+    copy_templates(root / "templates")
+    for name in ("SKILL.md", "README.md", "README.ru.md", "requirements.txt"):
+        shutil.copy2(ROOT / name, root / name)
+    if not python_only:
+        shutil.copy2(ROOT / "requirements-release.txt", root / "requirements-release.txt")
+    shutil.copytree(ROOT / "docs", root / "docs")
+    (root / "scripts").mkdir()
+    for path in (ROOT / "scripts").glob("*.py"):
+        if not python_only or path.name != "package_release.py":
+            shutil.copy2(path, root / "scripts" / path.name)
+
+
+def write_zip(root, output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
+        for path in sorted(root.rglob("*")):
+            name = path.relative_to(root.parent).as_posix()
+            if path.is_symlink():
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(info, os.readlink(path))
+            else:
+                archive.write(path, name)
+
+
+def reject_camera_profiles(root):
+    if any(path.suffix.lower() in {".dcp", ".lcp"} for path in root.rglob("*")):
+        raise RuntimeError("DCP/LCP files must not be included in the release")
+
+
+def package_python(output):
+    if output.suffix != ".zip":
+        raise ValueError("Python package must use a .zip extension")
+    with tempfile.TemporaryDirectory(prefix="raw-photo-python-") as tmp:
+        root = Path(tmp) / "raw-photo-optimizer"
+        root.mkdir()
+        copy_common(root, python_only=True)
+        reject_camera_profiles(root)
+        write_zip(root, output)
+
+
+def assemble(artifacts, output, platform):
+    if platform not in PLATFORMS:
+        raise ValueError(f"Unknown platform: {platform}")
+    expected_suffix = ".tgz" if platform.startswith("linux-") else ".zip"
+    if output.suffix != expected_suffix:
+        raise ValueError(f"{platform} package must use a {expected_suffix} extension")
     with tempfile.TemporaryDirectory(prefix="raw-photo-release-") as tmp:
         root = Path(tmp) / "raw-photo-optimizer"
         root.mkdir()
-        copy_templates(root / "templates")
-        for name in ("SKILL.md", "README.md", "README.ru.md", "requirements-release.txt"):
-            shutil.copy2(ROOT / name, root / name)
-        shutil.copytree(ROOT / "docs", root / "docs")
-        (root / "scripts").mkdir()
-        for path in (ROOT / "scripts").glob("*.py"):
-            shutil.copy2(path, root / "scripts" / path.name)
+        copy_common(root)
 
         sources = root / "third-party-sources"
         sources.mkdir()
         for name in ("rawpy", "libraw", "libraw-cmake", "lcms", "jpeg", "jasper"):
             shutil.copy2(artifacts / "sources" / f"{name}.tar.gz", sources)
 
-        for platform in PLATFORMS:
-            package = artifacts / f"platform-{platform}" / f"{platform}.tar.gz"
-            with tarfile.open(package, "r:gz") as archive:
-                for member in archive.getmembers():
-                    if not (member.name == f"bin/{platform}"
-                            or member.name.startswith(f"bin/{platform}/")
-                            or member.name == f"third-party-licenses/{platform}"
-                            or member.name.startswith(f"third-party-licenses/{platform}/")):
-                        raise ValueError(f"Unexpected archive member: {member.name}")
-                archive.extractall(root, filter="data")
-            executable = root / "bin" / platform / (
-                "raw-photo-optimizer.exe" if platform.startswith("windows") else "raw-photo-optimizer"
-            )
-            if not executable.is_file():
-                raise RuntimeError(f"Missing executable: {executable}")
-        if any(path.suffix.lower() in {".dcp", ".lcp"} for path in root.rglob("*")):
-            raise RuntimeError("DCP/LCP files must not be included in the release")
+        package = artifacts / f"platform-{platform}" / f"{platform}.tar.gz"
+        with tarfile.open(package, "r:gz") as archive:
+            for member in archive.getmembers():
+                if not (member.name == f"bin/{platform}"
+                        or member.name.startswith(f"bin/{platform}/")
+                        or member.name == f"third-party-licenses/{platform}"
+                        or member.name.startswith(f"third-party-licenses/{platform}/")):
+                    raise ValueError(f"Unexpected archive member: {member.name}")
+            archive.extractall(root, filter="data")
+        executable = root / "bin" / platform / (
+            "raw-photo-optimizer.exe" if platform.startswith("windows") else "raw-photo-optimizer"
+        )
+        if not executable.is_file():
+            raise RuntimeError(f"Missing executable: {executable}")
+        reject_camera_profiles(root)
 
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
-            for path in sorted(root.rglob("*")):
-                name = path.relative_to(root.parent).as_posix()
-                if path.is_symlink():
-                    info = zipfile.ZipInfo(name)
-                    info.create_system = 3
-                    info.external_attr = (stat.S_IFLNK | 0o777) << 16
-                    archive.writestr(info, os.readlink(path))
-                else:
-                    archive.write(path, name)
+        if platform.startswith("linux-"):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(output, "w:gz") as archive:
+                archive.add(root, arcname=root.name)
+        else:
+            write_zip(root, output)
 
 
 def main():
@@ -151,14 +186,19 @@ def main():
     binary.add_argument("platform", choices=PLATFORMS)
     binary.add_argument("executable", type=Path)
     binary.add_argument("output", type=Path)
-    combined = subparsers.add_parser("assemble")
-    combined.add_argument("artifacts", type=Path)
-    combined.add_argument("output", type=Path)
+    platform_archive = subparsers.add_parser("assemble")
+    platform_archive.add_argument("platform", choices=PLATFORMS)
+    platform_archive.add_argument("artifacts", type=Path)
+    platform_archive.add_argument("output", type=Path)
+    python_archive = subparsers.add_parser("python")
+    python_archive.add_argument("output", type=Path)
     args = parser.parse_args()
     if args.command == "binary":
         package_binary(args.platform, args.executable.resolve(), args.output.resolve())
+    elif args.command == "assemble":
+        assemble(args.artifacts.resolve(), args.output.resolve(), args.platform)
     else:
-        assemble(args.artifacts.resolve(), args.output.resolve())
+        package_python(args.output.resolve())
 
 
 if __name__ == "__main__":

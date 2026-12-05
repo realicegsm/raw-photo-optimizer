@@ -1,4 +1,4 @@
-name: Build universal release
+name: Build platform releases
 
 on:
   push:
@@ -104,9 +104,45 @@ jobs:
             git -C "upstream/$name" archive --format=tar.gz -o "$GITHUB_WORKSPACE/artifacts/sources/$name.tar.gz" HEAD
           done
           git -C upstream/rawpy archive --format=tar.gz -o "$GITHUB_WORKSPACE/artifacts/sources/rawpy.tar.gz" HEAD README.md LICENSE LICENSE.LibRaw MANIFEST.in pyproject.toml setup.py rawpy .github/scripts
-      - run: python -m scripts.package_release assemble artifacts raw-photo-optimizer-v0.3.zip
+      - name: Assemble platform archives
+        run: |
+          for platform in macos-arm64 macos-x64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
+            case "$platform" in linux-*) extension=tgz ;; *) extension=zip ;; esac
+            python -m scripts.package_release assemble "$platform" artifacts "dist/raw-photo-optimizer-v0.3-$platform.$extension"
+          done
+          python -m scripts.package_release python dist/raw-photo-optimizer-v0.3-python.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: raw-photo-optimizer-v0.3
-          path: raw-photo-optimizer-v0.3.zip
+          name: raw-photo-optimizer-v0.3-macos-arm64
+          path: dist/raw-photo-optimizer-v0.3-macos-arm64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3-macos-x64
+          path: dist/raw-photo-optimizer-v0.3-macos-x64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3-linux-arm64
+          path: dist/raw-photo-optimizer-v0.3-linux-arm64.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3-linux-x64
+          path: dist/raw-photo-optimizer-v0.3-linux-x64.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3-windows-arm64
+          path: dist/raw-photo-optimizer-v0.3-windows-arm64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3-windows-x64
+          path: dist/raw-photo-optimizer-v0.3-windows-x64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-photo-optimizer-v0.3-python
+          path: dist/raw-photo-optimizer-v0.3-python.zip
           if-no-files-found: error
