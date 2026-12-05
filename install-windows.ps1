@@ -93,6 +93,66 @@ function Get-RequiredExecutable([string] $Name, [string] $Path) {
     return (Resolve-Path -LiteralPath $Path).Path
 }
 
+function Get-WindowsPlatform {
+    if (-not ('RawPhotoOptimizerInstaller.NativeSystemInfo' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace RawPhotoOptimizerInstaller {
+    public static class NativeSystemInfo {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SystemInfo {
+            public ushort ProcessorArchitecture;
+            public ushort Reserved;
+            public uint PageSize;
+            public IntPtr MinimumApplicationAddress;
+            public IntPtr MaximumApplicationAddress;
+            public IntPtr ActiveProcessorMask;
+            public uint NumberOfProcessors;
+            public uint ProcessorType;
+            public uint AllocationGranularity;
+            public ushort ProcessorLevel;
+            public ushort ProcessorRevision;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern void GetNativeSystemInfo(out SystemInfo info);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
+
+        public static ushort GetArchitecture() {
+            try {
+                ushort processMachine, nativeMachine;
+                if (!IsWow64Process2(GetCurrentProcess(), out processMachine, out nativeMachine))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                return nativeMachine;
+            } catch (EntryPointNotFoundException) {
+                SystemInfo info;
+                GetNativeSystemInfo(out info);
+                if (info.ProcessorArchitecture == 9) return 0x8664;
+                if (info.ProcessorArchitecture == 12) return 0xAA64;
+                return 0;
+            }
+        }
+    }
+}
+'@
+    }
+    $architecture = [RawPhotoOptimizerInstaller.NativeSystemInfo]::GetArchitecture()
+    switch ($architecture) {
+        0x8664 { return 'windows-x64' }
+        0xAA64 { return 'windows-arm64' }
+        default { throw "Unsupported Windows architecture: $architecture." }
+    }
+}
+
 function Select-Agents {
     $agents = @(
         @{ Name = 'GitHub Copilot'; Directory = '.copilot' }
@@ -289,11 +349,7 @@ if ($installSkill) {
     }
 }
 
-switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
-    'X64' { $platform = 'windows-x64' }
-    'Arm64' { $platform = 'windows-arm64' }
-    default { throw 'Unsupported Windows architecture.' }
-}
+$platform = Get-WindowsPlatform
 Install-Dependencies
 $raw = Get-RequiredExecutable 'RawTherapee CLI' (Find-RawTherapee)
 $exif = Get-RequiredExecutable 'ExifTool' (Find-ExifTool)

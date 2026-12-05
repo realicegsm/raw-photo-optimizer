@@ -297,3 +297,46 @@ Link-Agents $agents $destination
     backups = list((home / ".claude/.raw-photo-optimizer-backups").glob("raw-photo-optimizer.backup-*"))
     assert len(backups) == 1
     assert (backups[0] / "user-profile").read_text() == "preserved"
+
+
+def test_powershell_native_architecture_detection():
+    pwsh = os.environ.get("INSTALLER_TEST_PWSH") or shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("PowerShell is unavailable")
+    env = os.environ.copy()
+    env["TEST_INSTALLER"] = str(ROOT / "install-windows.ps1")
+    script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:TEST_INSTALLER, [ref]$null, [ref]$null)
+$definition = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-WindowsPlatform' }, $true)[0]
+Invoke-Expression $definition.Extent.Text
+Add-Type -TypeDefinition @'
+namespace RawPhotoOptimizerInstaller {
+    public static class NativeSystemInfo {
+        public static ushort Architecture;
+        public static ushort GetArchitecture() { return Architecture; }
+    }
+}
+'@
+[RawPhotoOptimizerInstaller.NativeSystemInfo]::Architecture = 0x8664
+if ((Get-WindowsPlatform) -ne 'windows-x64') { throw 'Incorrect x64 detection' }
+[RawPhotoOptimizerInstaller.NativeSystemInfo]::Architecture = 0xAA64
+if ((Get-WindowsPlatform) -ne 'windows-arm64') { throw 'Incorrect ARM64 detection' }
+[RawPhotoOptimizerInstaller.NativeSystemInfo]::Architecture = 0
+try { Get-WindowsPlatform; throw 'Unsupported architecture was accepted' }
+catch { if ($_.Exception.Message -notmatch 'Unsupported Windows architecture: 0') { throw } }
+exit 0
+"""
+    result = subprocess.run([pwsh, "-NoProfile", "-Command", script], env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    compile_script = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:TEST_INSTALLER, [ref]$null, [ref]$null)
+$definition = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-WindowsPlatform' }, $true)[0]
+$source = $definition.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value.StartsWith('using System;') }, $true)[0]
+Add-Type -TypeDefinition $source.Value
+"""
+    result = subprocess.run([pwsh, "-NoProfile", "-Command", compile_script], env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
