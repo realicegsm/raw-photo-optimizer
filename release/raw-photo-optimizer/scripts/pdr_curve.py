@@ -1,64 +1,165 @@
-"""
-Sensor Photographic Dynamic Range (PDR) reference curve — Sony ILCE-6100.
-
-Source: measured PDR chart from PhotonsToPhotos (photonstophotos.net/Charts/PDR.htm),
-contributed by the user for this camera specifically. Values are EV of usable
-dynamic range at each ISO, not the marketing "typical DR" figure.
-
-This replaces fixed absolute DR thresholds (e.g. "dr_ev > 12.0") in the pipeline,
-which were calibrated for full-frame sensors with 14+ EV headroom and never
-actually triggered on this camera (base ISO ceiling is ~10.5 EV, not 12+).
-
-Instead, decisions should be relative to how close the measured scene DR is to
-the sensor's actual physical ceiling *at the shot's ISO*, since that ceiling
-drops by roughly 5-6 EV between base ISO and ISO 25600.
-"""
+"""Load per-camera sensor PDR calibration and interpolate measured values."""
+import json
 import math
+import re
+from functools import lru_cache
+from pathlib import Path
 
-# (ISO, Photographic Dynamic Range in EV) — measured, PhotonsToPhotos
-_PDR_TABLE_RAW = [
-    (100, 10.54), (126, 10.25), (159, 10.06), (200, 9.82),
-    (251, 9.54),  (318, 9.14),  (400, 9.21),  (503, 8.86),
-    (636, 8.51),  (800, 8.16),  (1006, 7.85), (1273, 7.49),
-    (1600, 7.18), (2011, 6.87), (2546, 6.49), (3200, 6.21),
-    (4022, 5.87), (5091, 5.52), (6400, 5.25), (8045, 4.86),
-    (10183, 4.53), (12800, 4.19), (16090, 3.90), (20366, 3.51),
-    (25600, 3.24), (32180, 3.44), (40731, 3.12), (51200, 2.78),
-]
+from profile_paths import get_profile_category_dir, get_profiles_root
 
 
-def _build_monotonic_table():
+def _normalize_camera_name(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+
+@lru_cache(maxsize=8)
+def _load_camera_profiles(pdr_dir: str) -> tuple[dict, ...]:
+    directory = Path(pdr_dir)
+    if not directory.is_dir():
+        return ()
+
+    profiles = []
+    for profile_path in sorted(
+        (
+            path for path in directory.iterdir()
+            if path.is_file() and path.suffix.casefold() == ".json"
+        ),
+        key=lambda path: path.name.casefold(),
+    ):
+        with profile_path.open("r", encoding="utf-8") as profile_file:
+            try:
+                profile = json.load(profile_file)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Invalid PDR JSON profile {profile_path}: {error}"
+                ) from error
+        if not isinstance(profile, dict):
+            raise ValueError(f"PDR profile must contain a JSON object: {profile_path}")
+        profile["_source_path"] = str(profile_path)
+        profiles.append(profile)
+    return tuple(profiles)
+
+
+def resolve_camera_profile(
+    camera_model: str | None,
+    camera_make: str | None = None,
+    profiles_root: str | Path | None = None,
+) -> dict:
+    """Resolve EXIF make/model against PDR profile metadata."""
+    model = str(camera_model or "").strip()
+    make = str(camera_make or "").strip()
+    if not model:
+        raise ValueError("Camera model is missing from EXIF and no camera override is configured")
+
+    model_key = _normalize_camera_name(model)
+    make_key = _normalize_camera_name(make)
+    pdr_dir = get_profile_category_dir("PDR", get_profiles_root(profiles_root))
+    matches = []
+    for profile in _load_camera_profiles(str(pdr_dir)):
+        if not all(key in profile for key in ("make", "model", "base_iso", "pdr_points")):
+            raise ValueError(
+                f"PDR profile {profile['_source_path']} must define make, model, "
+                "base_iso, and pdr_points"
+            )
+        if not isinstance(profile["make"], str) or not isinstance(profile["model"], str):
+            raise ValueError(
+                f"PDR profile {profile['_source_path']} must use string make/model values"
+            )
+        for alias_key in ("make_aliases", "aliases"):
+            aliases = profile.get(alias_key, [])
+            if not isinstance(aliases, list) or not all(
+                isinstance(alias, str) for alias in aliases
+            ):
+                raise ValueError(
+                    f"PDR profile {profile['_source_path']} field {alias_key!r} "
+                    "must be an array of strings"
+                )
+        profile_makes = {
+            _normalize_camera_name(profile["make"]),
+            *(
+                _normalize_camera_name(alias)
+                for alias in profile.get("make_aliases", ())
+            ),
+        }
+        candidate_model = model_key
+        if make_key:
+            if make_key not in profile_makes:
+                continue
+        for profile_make in sorted(profile_makes, key=len, reverse=True):
+            if candidate_model.startswith(profile_make):
+                candidate_model = candidate_model[len(profile_make):]
+                break
+
+        aliases = (profile["model"], *profile.get("aliases", ()))
+        if candidate_model not in {
+            _normalize_camera_name(alias) for alias in aliases
+        }:
+            continue
+        try:
+            points = _build_monotonic_table(profile["pdr_points"])
+            base_iso = float(profile["base_iso"])
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"Invalid camera calibration in {profile['_source_path']}: {error}"
+            ) from error
+        if base_iso <= 0 or base_iso not in {point[0] for point in points}:
+            raise ValueError(
+                f"Camera calibration {profile['model']!r} must use a positive "
+                "base_iso present in pdr_points"
+            )
+        matches.append(profile)
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        profile_paths = ", ".join(profile["_source_path"] for profile in matches)
+        raise ValueError(
+            f"Multiple PDR profiles match camera {make!r} {model!r}: {profile_paths}"
+        )
+
+    camera_label = " ".join(part for part in (make, model) if part)
+    raise ValueError(
+        f"No PDR calibration is configured for camera {camera_label!r}; "
+        f"add a matching JSON profile under {pdr_dir}"
+    )
+
+
+def _build_monotonic_table(points):
     """
-    Enforce non-increasing PDR with rising ISO.
-
-    The raw measurement has a bump at ISO 32180 (3.44 vs 3.24 at 25600) — a
-    known artifact of extended/"Hi" ISO modes where digital gain is applied
-    after the ADC. Left as-is, that bump could make the interpolation return
-    a *higher* ceiling for a higher ISO, which would silently disable
-    denoising exactly where it's needed most.
+    Enforce non-increasing PDR with rising ISO to smooth upward measurement noise.
     """
     fixed = []
     running_min = float("inf")
-    for iso, pdr in _PDR_TABLE_RAW:
+    previous_iso = 0.0
+    for raw_iso, raw_pdr in points:
+        iso = float(raw_iso)
+        pdr = float(raw_pdr)
+        if not math.isfinite(iso) or not math.isfinite(pdr) or iso <= previous_iso or pdr <= 0:
+            raise ValueError("Camera PDR points must have increasing positive ISO and PDR values")
         running_min = min(running_min, pdr)
         fixed.append((iso, running_min))
+        previous_iso = iso
+    if len(fixed) < 2:
+        raise ValueError("A camera PDR calibration requires at least two ISO points")
     return fixed
 
 
-PDR_TABLE = _build_monotonic_table()
-BASE_ISO = PDR_TABLE[0][0]
-
-
-def sensor_pdr_ceiling(iso) -> float:
+def sensor_pdr_ceiling(
+    iso,
+    camera_model: str,
+    camera_make: str | None = None,
+    profiles_root: str | Path | None = None,
+) -> float:
     """Interpolated photographic DR ceiling (EV) for a given ISO (log2-scale interpolation)."""
+    profile = resolve_camera_profile(camera_model, camera_make, profiles_root)
+    table = _build_monotonic_table(profile["pdr_points"])
     try:
         iso = float(iso)
     except (TypeError, ValueError):
-        iso = BASE_ISO
-    if iso <= 0:
-        iso = BASE_ISO
+        iso = profile["base_iso"]
+    if not math.isfinite(iso) or iso <= 0:
+        iso = profile["base_iso"]
 
-    table = PDR_TABLE
     if iso <= table[0][0]:
         return table[0][1]
     if iso >= table[-1][0]:
@@ -70,23 +171,42 @@ def sensor_pdr_ceiling(iso) -> float:
     return table[-1][1]
 
 
-def pdr_delta_ev(iso, base_iso: float = BASE_ISO) -> float:
+def pdr_delta_ev(
+    iso,
+    camera_model: str,
+    camera_make: str | None = None,
+    profiles_root: str | Path | None = None,
+) -> float:
     """How many EV of PDR have been lost relative to base ISO (always >= 0)."""
-    return max(0.0, sensor_pdr_ceiling(base_iso) - sensor_pdr_ceiling(iso))
+    profile = resolve_camera_profile(camera_model, camera_make, profiles_root)
+    base_iso = profile["base_iso"]
+    return max(
+        0.0,
+        sensor_pdr_ceiling(base_iso, profile["model"], profile["make"], profiles_root)
+        - sensor_pdr_ceiling(iso, profile["model"], profile["make"], profiles_root),
+    )
 
 
-def dr_headroom_ratio(dr_ev, iso) -> float:
+def dr_headroom_ratio(
+    dr_ev,
+    iso,
+    camera_model: str,
+    camera_make: str | None = None,
+    profiles_root: str | Path | None = None,
+) -> float:
     """
     Measured scene DR as a fraction of the sensor's ceiling at this ISO.
     Values approaching/exceeding 1.0 mean the scene's contrast is at or beyond
     what the sensor can capture cleanly at this ISO — the signal to lean on
     DRC/highlight recovery harder, regardless of what the absolute EV number is.
     """
+    ceiling = sensor_pdr_ceiling(iso, camera_model, camera_make, profiles_root)
     try:
         dr_ev = float(dr_ev)
     except (TypeError, ValueError):
         return 0.0
-    ceiling = sensor_pdr_ceiling(iso)
+    if not math.isfinite(dr_ev):
+        return 0.0
     if ceiling <= 0:
         return 0.0
     return dr_ev / ceiling

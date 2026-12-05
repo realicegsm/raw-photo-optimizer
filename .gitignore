@@ -11,3 +11,6 @@ __pycache__/
 /examples/sample_output/
 /release/*.zip
 /release/**/.DS_Store
+/release/raw-photo-optimizer/bin/
+/release/raw-photo-optimizer/third-party-licenses/
+/release/raw-photo-optimizer/third-party-sources/

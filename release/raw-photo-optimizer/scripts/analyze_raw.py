@@ -1,17 +1,74 @@
-import subprocess
 import json
 import math
 from pathlib import Path
 import numpy as np
 import rawpy
 
+from external_process import run_external
+
+
+def _dynamic_range_stats(raw_norm, clip_threshold):
+    valid_values = raw_norm[
+        np.isfinite(raw_norm) & (raw_norm > 0.0) & (raw_norm < clip_threshold)
+    ]
+    if valid_values.size == 0:
+        raise ValueError("No positive, unclipped RAW pixels available for dynamic-range estimation")
+
+    p_low, p_high = np.percentile(valid_values, (0.1, 99.9))
+    dynamic_range_ev = math.log2(p_high / p_low)
+    return float(p_low), float(p_high), float(dynamic_range_ev)
+
+
+def _subtract_black_levels(raw_image, black_levels, cfa_pattern):
+    pattern = np.asarray(cfa_pattern)
+    if pattern.ndim != 2 or not pattern.size:
+        raise ValueError("RAW file does not expose a supported color-filter-array pattern")
+
+    pattern_height, pattern_width = pattern.shape
+    for y_offset in range(pattern_height):
+        for x_offset in range(pattern_width):
+            channel = int(pattern[y_offset, x_offset])
+            if channel >= len(black_levels):
+                raise ValueError(
+                    f"CFA channel index {channel} has no corresponding black-level value"
+                )
+            raw_image[y_offset::pattern_height, x_offset::pattern_width] -= black_levels[channel]
+
+
+def _green_channel_mask(image_shape, cfa_pattern, color_desc):
+    pattern = np.asarray(cfa_pattern)
+    if pattern.ndim != 2 or not pattern.size:
+        raise ValueError("RAW file does not expose a supported color-filter-array pattern")
+
+    descriptions = (
+        color_desc.encode("ascii")
+        if isinstance(color_desc, str)
+        else bytes(color_desc)
+    )
+    pattern_height, pattern_width = pattern.shape
+    green_mask = np.zeros(image_shape, dtype=bool)
+    for y_offset in range(pattern_height):
+        for x_offset in range(pattern_width):
+            channel = int(pattern[y_offset, x_offset])
+            if channel >= len(descriptions):
+                raise ValueError(
+                    f"CFA channel index {channel} has no corresponding color description"
+                )
+            if chr(descriptions[channel]) == "G":
+                green_mask[y_offset::pattern_height, x_offset::pattern_width] = True
+
+    if not np.any(green_mask):
+        raise ValueError("RAW file CFA pattern does not contain a green channel")
+    return green_mask
+
+
 def get_exif_data(file_path):
     """Extracts basic EXIF metadata using exiftool."""
     try:
-        result = subprocess.run(
+        result = run_external(
             [
                 'exiftool', '-j',
-                '-Model', '-ISO', '-Aperture', '-ExposureTime', '-LensID', '-LensModel',
+                '-Make', '-Model', '-ISO', '-Aperture', '-ExposureTime', '-LensID', '-LensModel',
                 str(file_path)
             ],
             capture_output=True, text=True, check=True
@@ -32,11 +89,9 @@ def get_sensor_exposure_stats(file_path):
         # 2. Use visible image area to exclude sensor borders
         raw_image = raw.raw_image_visible.astype(np.float32)
 
-        # 3. Per-channel black level subtraction (Bayer pattern 2x2)
-        for y_offset in range(2):
-            for x_offset in range(2):
-                b_level = black_levels[raw.raw_color(y_offset, x_offset)]
-                raw_image[y_offset::2, x_offset::2] -= b_level
+        # 3. Subtract per-channel black levels using the camera's CFA tile
+        cfa_pattern = raw.raw_pattern
+        _subtract_black_levels(raw_image, black_levels, cfa_pattern)
 
         # Use average black level for consistency across channels
         avg_black = np.mean(black_levels)
@@ -51,20 +106,11 @@ def get_sensor_exposure_stats(file_path):
         clipped_pixels = np.count_nonzero(raw_norm >= clip_threshold)
         clip_percent = float(clipped_pixels / raw_norm.size * 100.0)
 
-        # 5. Dynamic Range via percentiles
-        p_low = float(np.percentile(raw_norm, 0.1))
-        p_high = float(np.percentile(raw_norm, 99.9))
-        eps = 1e-6
-        dynamic_range_ev = float(math.log2((p_high + eps) / (p_low + eps)))
+        # 5. Exclude black-level and saturated pixels from the scene DR estimate.
+        p_low, p_high, dynamic_range_ev = _dynamic_range_stats(raw_norm, clip_threshold)
 
-        # 6. Green channel analysis (G1 and G2)
-        green_mask = np.zeros(raw_norm.shape, dtype=bool)
-        for y in range(2):
-            for x in range(2):
-                color_char = chr(raw.color_desc[raw.raw_color(y, x)])
-                if color_char == 'G':
-                    green_mask[y::2, x::2] = True
-
+        # 6. Green channel analysis across the full CFA tile (Bayer, X-Trans, etc.)
+        green_mask = _green_channel_mask(raw_norm.shape, cfa_pattern, raw.color_desc)
         green_values = raw_norm[green_mask]
         mean_green = float(np.mean(green_values))
 
@@ -109,7 +155,7 @@ if __name__ == "__main__":
     lens = exif.get('LensID') or exif.get('LensModel', 'Unknown Lens')
     result = {
         "file": str(file_path),
-        "exif": {"ISO": exif.get("ISO"), "Aperture": exif.get("Aperture"), "ExposureTime": exif.get("ExposureTime"), "Model": exif.get("Model"), "LensModel": lens},
+        "exif": {"Make": exif.get("Make"), "ISO": exif.get("ISO"), "Aperture": exif.get("Aperture"), "ExposureTime": exif.get("ExposureTime"), "Model": exif.get("Model"), "LensModel": lens},
         "stats": stats
     }
     print(json.dumps(result, indent=2))

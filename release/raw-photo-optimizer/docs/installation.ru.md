@@ -1,0 +1,128 @@
+# Установка и первый запуск
+
+## Релизный архив
+
+Скачайте `raw-photo-optimizer-v0.3.zip` со [страницы релизов](https://github.com/realicegsm/raw-photo-optimizer/releases). Один архив содержит отдельные программы для macOS, Linux и Windows на x64 и ARM64. Python для запуска этих программ не требуется. RawTherapee CLI и ExifTool устанавливаются отдельно. Это консольная программа, не графическое приложение.
+
+Распакуйте архив целиком и сохраняйте общую структуру: исполняемые файлы находятся в `bin/<платформа>/`, а общие профили — в `templates/`. Не перемещайте отдельный исполняемый файл без остальных каталогов. Ниже приведены команды для терминала; пути к своим файлам необходимо заменить.
+
+Лицензии упакованных компонентов находятся в `third-party-licenses/`, исходные тексты rawpy, LibRaw и вспомогательных библиотек — в `third-party-sources/`.
+
+### macOS
+
+1. Установите [RawTherapee](https://rawtherapee.com/downloads/) и [ExifTool](https://exiftool.org/). С Homebrew:
+
+   ```bash
+   brew install --cask rawtherapee
+   brew install exiftool
+   ```
+
+2. Распакуйте архив и откройте его каталог:
+
+   ```bash
+   unzip raw-photo-optimizer-v0.3.zip
+   cd raw-photo-optimizer
+   ```
+
+3. Проверьте ExifTool и задайте путь к RawTherapee CLI. Скрипт по умолчанию использует `/usr/local/bin/rawtherapee-cli`, а не ищет CLI в `PATH`:
+
+   ```bash
+   exiftool -ver
+   command -v rawtherapee-cli
+   export RAWTHERAPEE_BIN="$(command -v rawtherapee-cli)"
+   "$RAWTHERAPEE_BIN" -v
+   ```
+
+   Если CLI не найден, укажите его полный путь вручную, например `/Applications/RawTherapee.app/Contents/MacOS/rawtherapee-cli`. `-v` показывает справку и версию, но может возвращать ненулевой код.
+
+4. Выберите `bin/macos-arm64/raw-photo-optimizer` для Apple Silicon или `bin/macos-x64/raw-photo-optimizer` для Intel. Пример для Apple Silicon:
+
+   ```bash
+   ./bin/macos-arm64/raw-photo-optimizer --help
+   ./bin/macos-arm64/raw-photo-optimizer "/path/to/test-copy.raw" "/path/to/output" --keep --log
+   ```
+
+   Сборка не нотариально заверена Apple; macOS может предупредить о неизвестном разработчике.
+
+### Linux
+
+1. Установите RawTherapee CLI и ExifTool. Например, в Ubuntu:
+
+   ```bash
+   sudo apt update
+   sudo apt install rawtherapee libimage-exiftool-perl unzip
+   ```
+
+2. Распакуйте архив, проверьте зависимости и задайте путь CLI:
+
+   ```bash
+   unzip raw-photo-optimizer-v0.3.zip
+   cd raw-photo-optimizer
+   exiftool -ver
+   command -v rawtherapee-cli
+   export RAWTHERAPEE_BIN="$(command -v rawtherapee-cli)"
+   "$RAWTHERAPEE_BIN" -v
+   ```
+
+   Если CLI не находится, укажите его полный путь в `RAWTHERAPEE_BIN`. Повторяйте `export` в каждом новом терминале.
+
+3. Выберите `bin/linux-x64/raw-photo-optimizer` для x86-64 или `bin/linux-arm64/raw-photo-optimizer` для ARM64. Пример для x86-64:
+
+   ```bash
+   ./bin/linux-x64/raw-photo-optimizer --help
+   ./bin/linux-x64/raw-photo-optimizer "/path/to/test-copy.raw" "/path/to/output" --keep --log
+   ```
+
+   Сборки создаются на Ubuntu 22.04 с glibc 2.35; совместимость со всеми дистрибутивами не гарантируется. Если при распаковке потеряно разрешение на выполнение, задайте его выбранному файлу через `chmod +x`.
+
+### Windows
+
+1. Установите [RawTherapee](https://rawtherapee.com/downloads/) и [ExifTool](https://exiftool.org/). Добавьте каталог ExifTool в `PATH` и убедитесь, что исполняемый файл называется `exiftool.exe`. Устанавливайте версии, совместимые с вашей системой.
+2. В PowerShell распакуйте архив и откройте его каталог:
+
+   ```powershell
+   Expand-Archive .\raw-photo-optimizer-v0.3.zip -DestinationPath .
+   Set-Location .\raw-photo-optimizer
+   Get-Command exiftool
+   $env:RAWTHERAPEE_BIN = "C:\Program Files\RawTherapee\rawtherapee-cli.exe"
+   & $env:RAWTHERAPEE_BIN -v
+   ```
+
+   Путь к CLI является примером: проверьте его для своей установки. Переменная действует в текущем окне PowerShell.
+3. Выберите `bin\windows-x64\raw-photo-optimizer.exe` для x64 или `bin\windows-arm64\raw-photo-optimizer.exe` для ARM64. Пример для x64:
+
+   ```powershell
+   .\bin\windows-x64\raw-photo-optimizer.exe --help
+   .\bin\windows-x64\raw-photo-optimizer.exe "C:\path\to\test-copy.raw" "C:\path\to\output" --keep --log
+   ```
+
+   Исполняемые файлы не подписаны издательским сертификатом; Windows может показать предупреждение.
+
+## Профили и проверка результата
+
+В `templates/PDR/` поставляются измерения Sony ILCE-6100 и Canon EOS R50. Для другой камеры создайте PDR JSON по инструкции [Настройка камеры и объективов](camera-setup.ru.md). DCP и LCP не публикуются по лицензионным соображениям: получите их самостоятельно и положите в `templates/DCP/` и `templates/LCP/`.
+
+В поставляемых PDR JSON указаны конкретные файлы DCP, а для Canon также LCP. Установите файлы под указанными именами или измените JSON: удалите `dcp_profile` для `(embedded)` и недоступный `preferred_lcp` для автоматического поиска. `lfauto` не гарантирует наличия коррекции. Источники профилей и порядок настройки описаны в указанной инструкции.
+
+Для проверки используйте **копию** RAW: `--keep` записывает PP3 рядом с ним и может перезаписать существующий sidecar. Откройте JPEG и проверьте `status` и `reason` в CSV-отчёте. Код завершения программы сам по себе не подтверждает успех каждого файла.
+
+## Установка как skill для агента
+
+После распаковки весь каталог `raw-photo-optimizer`, включая `SKILL.md`, `bin/`, `templates/` и `scripts/`, можно разместить в каталоге skills, который поддерживает ваш агент. Например, для рабочего пространства VS Code — `.github/skills/raw-photo-optimizer/`. Проверьте, что файл находится непосредственно по пути `.github/skills/raw-photo-optimizer/SKILL.md`; каталог назначения не должен содержать дополнительный вложенный `raw-photo-optimizer/`.
+
+Откройте рабочее пространство в агенте и запросите использование skill `raw-photo-optimizer`, указав входной RAW или каталог и отдельный выходной каталог. Агенту должны быть доступны установленные ExifTool и RawTherapee, переменная `RAWTHERAPEE_BIN` и права запуска подходящего файла из `bin/`. Если агент работает в контейнере или на удалённом компьютере, зависимости и нужная сборка должны быть доступны именно там. Расположение и способы подключения skills зависят от агента: см. его документацию.
+
+## Разработка из исходного кода
+
+Для актуальной ветки разработки вместо архива:
+
+```bash
+git clone --branch generalized-camera-lens-release https://github.com/realicegsm/raw-photo-optimizer.git
+cd raw-photo-optimizer
+python3 -m venv "$HOME/.venvs/raw-photo-optimizer"
+source "$HOME/.venvs/raw-photo-optimizer/bin/activate"
+python -m pip install numpy rawpy
+python scripts/process_raw.py "/path/to/test-copy.raw" "/path/to/output" --keep --log
+```
+
+Для исходного кода нужен Python 3.10+ и совместимые версии зависимостей. Настройка RawTherapee, ExifTool и профилей такая же; в PowerShell создание и активация окружения выполняются командами `py -3 -m venv .venv` и `.\.venv\Scripts\Activate.ps1`. См. также [Troubleshooting](troubleshooting.ru.md).

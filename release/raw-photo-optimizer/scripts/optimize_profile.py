@@ -1,14 +1,23 @@
+import re
 import sys
 from pathlib import Path
 
-from pdr_curve import pdr_delta_ev, interp_control_points, dr_headroom_ratio
+from pdr_curve import (
+    interp_control_points,
+    pdr_delta_ev,
+    dr_headroom_ratio,
+    resolve_camera_profile,
+)
+from profile_paths import get_profile_category_dir, get_profiles_root
 
 # --- GLOBAL CONFIGURATION ---
 # These parameters can be tuned to calibrate the pipeline's aesthetic result.
 
 CONFIG = {
     "general": {
-        "camera_model": "ILCE-6100"  # Set to e.g. "ILCE-6100" to force a specific model, or None to use EXIF
+        "camera_model": None,  # Optional EXIF override; unsupported models still require calibration.
+        "camera_make": None,
+        "profiles_dir": None,  # Defaults to RAW_PHOTO_PROFILES_DIR or the templates directory.
     },
     "analysis": {
         "base_target_green": 0.15,      # Ideal mean green for well-exposed scenes
@@ -19,26 +28,27 @@ CONFIG = {
     "exposure": {
         "ev_clamp_min": -1.2,           # Minimum exposure shift (protects from over-darkening)
         "ev_clamp_max": 0.9,            # Maximum exposure shift (protects from blowing highlights)
+        "positive_shift_reduction_ev": 0.15,
+    },
+    "contrast": {
+        "base_amount": 10,
     },
     "drc": {
         # Thresholds are ratios of measured scene DR to the sensor's *actual* PDR
         # ceiling at the shot's ISO (see pdr_curve.py — measured PhotonsToPhotos
-        # data for the ILCE-6100).
+        # data for the ILCE-6100). This ratio is an imperfect scene classifier,
+        # so keep the resulting tone compression conservative.
         #
-        # IMPORTANT CONTEXT: these Amount tiers were originally calibrated while
-        # the tool was silently a no-op — earlier code wrote the pp3 section
-        # under the name "[Dynamic Range Compression]", which this RT version
-        # does not read (it expects "[FattalToneMapping]"). So none of this had
-        # ever actually been visually validated until the section name was
-        # fixed. The first real run showed the tiers were too strong (flat,
-        # over-darkened, especially DSC02348) — values below are roughly halved
-        # from the original blind guess as a more conservative starting point.
+        # Recent comparison of 58 manual profiles found DRC enabled in 25;
+        # only one enabled manual profile used Amount=25. Reduce the upper
+        # tiers while retaining the existing trigger until scene-aware
+        # activation can be calibrated.
         "high_headroom_ratio": 0.92,
-        "high_dr_amount": "25",
+        "high_dr_amount": "15",
         "mid_headroom_ratio": 0.80,
-        "mid_dr_amount": "15",
+        "mid_dr_amount": "10",
         "low_headroom_ratio": 0.65,
-        "low_dr_amount": "6",
+        "low_dr_amount": "5",
         "fallback_amount": "5",   # used when dr_ev is unavailable but over_pct still triggers it
         # Threshold (RT's "Detail" slider: local-contrast preservation) is
         # deliberately NOT written by this code — no clear signal on it yet,
@@ -105,6 +115,15 @@ CONFIG = {
         "hl_threshold_low": "0.85",     # Threshold for mild overexposure,
         "over_pct_high": 0.5,           # Percentage to trigger hl_threshold_high
         "over_pct_min": 0.005,          # Percentage to enable HL Recovery
+    },
+    "color": {
+        # Vibrance remains unchanged; manual values vary too widely for a
+        # global adjustment. The saturation threshold is a conservative
+        # empirical proxy from the latest 58 paired profiles.
+        "vibrance_strength": 50,
+        "base_saturation": 10,
+        "high_headroom_saturation": 20,
+        "saturation_headroom_ratio": 1.45,
     },
     "drc_dampening": {
         # Stacking strong DRC on top of a large positive exposure push
@@ -218,62 +237,101 @@ def normalize_lcp_path(value):
 def determine_lens_profile(
     lens_info: str | None,
     templates_dir: Path | None = None,
-) -> Path | str | None:
+    preferred_lcp: str | None = None,
+) -> Path | None:
     if not lens_info:
         return None
 
-    li = lens_info.lower().strip()
-
-    def normalize_text(value):
-        import re
-        return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
-
-    def has_lcp_match(value, profile_name):
-        if not value or not profile_name:
+    def profile_matches(profile_name):
+        lens_tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?", lens_info.casefold())
+        profile_tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?", profile_name.casefold())
+        lens_tokens = [token for token in lens_tokens if token not in {"af", "lens"}]
+        if not lens_tokens:
             return False
 
-        lens_norm = normalize_text(value)
-        profile_norm = normalize_text(profile_name)
-
-        if not lens_norm or not profile_norm:
+        lens_focal_lengths = set(
+            re.findall(r"\b\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s*mm\b", lens_info, re.IGNORECASE)
+        )
+        profile_focal_lengths = set(
+            re.findall(r"\b\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s*mm\b", profile_name, re.IGNORECASE)
+        )
+        identity_tokens = [
+            token for token in lens_tokens
+            if token.isalpha() and len(token) > 1 and token not in {"f", "mm"}
+        ]
+        if not identity_tokens or (
+            not lens_focal_lengths and len(identity_tokens) < 2
+        ):
+            return False
+        if lens_focal_lengths != profile_focal_lengths:
             return False
 
-        lens_tokens = set(lens_norm.split())
-        profile_tokens = set(profile_norm.split())
-
-        # Exact strong match: one normalized string contains the other.
-        if lens_norm in profile_norm or profile_norm in lens_norm:
-            return True
-
-        # Partial token match: most important tokens from the LCP profile appear in
-        # the EXIF lens name. This handles variants like:
-        #   "TTARTISAN 50mm F1.8" vs "TTARTISAN AF 50mm F1.8 Neo"
-        #   "E PZ 16-50mm F3.5-5.6 OSS II" vs "Sony E PZ 16-50mm f/3.5-5.6 OSS"
-        shared = lens_tokens & profile_tokens
-        if len(shared) >= max(2, len(profile_tokens) // 3):
-            return True
-
-        # Also allow a looser match when the profile's main brand/model tokens are
-        # present even if some optional suffix words differ.
-        for token in ("ttartisan", "sony", "e", "pz", "55", "210", "50", "16", "f18", "f1", "f35", "f36"):
-            if token in lens_tokens and token in profile_tokens:
-                return True
-
+        token_index = 0
+        for profile_index, token in enumerate(profile_tokens):
+            if token == lens_tokens[token_index]:
+                token_index += 1
+                if token_index == len(lens_tokens):
+                    suffix_tokens = profile_tokens[profile_index + 1:]
+                    return suffix_tokens in (
+                        [],
+                        ["raw"],
+                        ["neo"],
+                        ["neo", "raw"],
+                        ["v", "2"],
+                        ["v", "2", "raw"],
+                    )
         return False
 
+    if preferred_lcp is not None and templates_dir is None:
+        raise ValueError("A profile directory is required to resolve the preferred LCP")
     if templates_dir is not None:
         templates_dir = Path(templates_dir)
-        if templates_dir.exists():
-            for profile_path in sorted(templates_dir.glob("*.lcp")):
-                if has_lcp_match(li, profile_path.name):
-                    return profile_path
-
-    # More flexible matching for Sony PZ 16-50 and 55-210
-    if "16-50" in li or "16 50" in li or "16-50mm" in li:
-        return "Sony E PZ 16-50mm f/3.5-5.6 OSS"
-    if "55-210" in li or "55 210" in li or "55-210mm" in li:
-        return "Sony E 55-210mm f/4.5-6.3 OSS"
+        lcp_dir = get_profile_category_dir("LCP", templates_dir)
+        matches = []
+        if lcp_dir.exists():
+            matches = [
+                profile_path.resolve()
+                for profile_path in sorted(
+                    lcp_dir.iterdir(),
+                    key=lambda path: path.name.casefold(),
+                )
+                if profile_path.is_file()
+                and profile_path.suffix.casefold() == ".lcp"
+                if profile_matches(profile_path.stem)
+            ]
+            if preferred_lcp is not None:
+                preferred_path = Path(preferred_lcp)
+                if preferred_path.name != preferred_lcp:
+                    raise ValueError("Preferred LCP must be a filename in the LCP directory")
+                preferred_path = lcp_dir / preferred_path
+                if not preferred_path.is_file():
+                    raise FileNotFoundError(
+                        f"Configured preferred LCP profile was not found: {preferred_path}"
+                    )
+                if profile_matches(preferred_path.stem):
+                    return preferred_path.resolve()
+        if len(matches) == 1:
+            return matches[0]
     return None
+
+
+def get_profiles_dir() -> Path:
+    return get_profiles_root(CONFIG["general"].get("profiles_dir"))
+
+
+def resolve_dcp_profile(camera_profile: dict, profiles_dir: Path) -> str:
+    dcp_profile = camera_profile.get("dcp_profile")
+    if not dcp_profile:
+        return "(embedded)"
+
+    dcp_path = get_profile_category_dir("DCP", profiles_dir) / dcp_profile
+    dcp_path = Path(dcp_path).expanduser()
+    if not dcp_path.is_file():
+        raise FileNotFoundError(
+            f"Configured DCP profile {dcp_profile!r} was not found at {dcp_path}; "
+            "download it into the configured DCP directory or update the camera's PDR JSON"
+        )
+    return f"file:{dcp_path.resolve()}"
 
 def optimize_pp3(base_pp3_path, output_pp3_path, params):
     """
@@ -285,21 +343,18 @@ def optimize_pp3(base_pp3_path, output_pp3_path, params):
     comp_val = params.get('comp_val', '0')
     drc_val = params.get('drc_val', '0')
     
-    # Simple Camera Model Logic: Override in CONFIG -> EXIF -> Default fallback
-    config_model = CONFIG["general"].get("camera_model")
-    
-    if config_model is not None:
-        # Priority 1: Explicit override in CONFIG
-        camera_model = config_model
-    else:
-        # Priority 2: Try to get from EXIF
-        exif_model = params.get('camera_model')
-        if exif_model and str(exif_model).lower() != 'none':
-            camera_model = exif_model
-        else:
-            # Priority 3: Absolute fallback
-            camera_model = "ILCE-6100"
-        
+    camera_model = (
+        CONFIG["general"].get("camera_model")
+        or params.get("camera_model")
+    )
+    camera_make = (
+        CONFIG["general"].get("camera_make")
+        or params.get("camera_make")
+    )
+    profiles_dir = get_profiles_dir()
+    camera_profile = resolve_camera_profile(camera_model, camera_make, profiles_dir)
+    camera_model = camera_profile["model"]
+    camera_make = camera_profile["make"]
     lens_model = params.get('lens_model', '')
     over_pct = float(params.get('over_pct', 0.0))
     under_pct = float(params.get('under_pct', 0.0))
@@ -313,35 +368,33 @@ def optimize_pp3(base_pp3_path, output_pp3_path, params):
         "denoise_chroma": 0,
         "denoise_ldetail": 0,
         "denoise_median": False,
-        "delta_ev": pdr_delta_ev(iso),
+        "delta_ev": pdr_delta_ev(iso, camera_model, camera_make, profiles_dir),
         "shadow_lift_amount": 0,
         "shadow_highlights_amount": 0,
-        "headroom_ratio": dr_headroom_ratio(dr_ev, iso) if dr_ev is not None else 0.0,
+        "headroom_ratio": (
+            dr_headroom_ratio(dr_ev, iso, camera_model, camera_make, profiles_dir)
+            if dr_ev is not None
+            else 0.0
+        ),
         "contrast": 0,
         "drc_anchor": 0,
         "lens_profile_applied": "none",
         "lens_camera_model": "",
         "black_and_white_mode": None,
         "black_and_white_parameters": {},
+        "vibrance_strength": CONFIG["color"]["vibrance_strength"],
+        "saturation_strength": CONFIG["color"]["base_saturation"],
     }
 
     with open(base_pp3_path, 'r', encoding='utf-8') as f:
         content = f.read()
 
-    # --- DCP Profile Path Resolution ---
-    # If InputProfile is just a filename (doesn't contain ':'), make it an absolute path.
-    # This keeps the template human-readable but ensures RawTherapee finds the file.
-    import re
-    dcp_match = re.search(r'^InputProfile=(.*)$', content, re.MULTILINE)
-    if dcp_match:
-        current_val = dcp_match.group(1).strip()
-        if current_val and ':' not in current_val:
-            templates_dir = base_pp3_path.parent
-            dcp_path = templates_dir / current_val
-            if dcp_path.exists():
-                content = content.replace(f"InputProfile={current_val}", f"InputProfile=file:{dcp_path}")
-            else:
-                print(f"⚠️ Warning: DCP profile not found at {dcp_path}")
+    content = modify_pp3_value(
+        content,
+        "[Color Management]",
+        "InputProfile",
+        resolve_dcp_profile(camera_profile, profiles_dir),
+    )
     
     content = modify_pp3_value(content, "[Exposure]", "Compensation", str(comp_val))
     bw_mode = params.get("black_and_white_mode")
@@ -397,29 +450,34 @@ def optimize_pp3(base_pp3_path, output_pp3_path, params):
     applied["black_and_white_mode"] = bw_mode
     applied["black_and_white_parameters"] = bw_parameters
 
+    content = modify_pp3_value(
+        content, "[Vibrance]", "Pastels", str(CONFIG["color"]["vibrance_strength"])
+    )
+    content = modify_pp3_value(
+        content, "[Vibrance]", "Saturated", str(CONFIG["color"]["vibrance_strength"])
+    )
+
+    saturation_cfg = CONFIG["color"]
+    saturation_strength = saturation_cfg["base_saturation"]
+    if applied["headroom_ratio"] > saturation_cfg["saturation_headroom_ratio"]:
+        saturation_strength = saturation_cfg["high_headroom_saturation"]
+    content = modify_pp3_value(
+        content, "[Exposure]", "Saturation", str(saturation_strength)
+    )
+    applied["saturation_strength"] = saturation_strength
+
     content = modify_pp3_value(content, "[FattalToneMapping]", "Enabled", "true" if float(drc_val) > 0 else "false")
     content = modify_pp3_value(content, "[FattalToneMapping]", "Amount", str(drc_val))
-    # Contrast: two independent manual calibration rounds showed a boost
-    # (10-15) improves the result on most files where DRC is engaged — DRC's
-    # tone compression tends to flatten local contrast, and this counteracts
-    # it. Tied directly to drc_val (not headroom_ratio or any other proxy)
-    # since that's the actual condition the user identified. The dr_ev<6.0
-    # branch below stays as a fallback for flat scenes where DRC didn't
-    # trigger at all.
-    contrast_val = 0
+    contrast_val = CONFIG["contrast"]["base_amount"]
     if float(drc_val) > 0:
-        contrast_val = 10
         content = modify_pp3_value(content, "[FattalToneMapping]", "Anchor", CONFIG["drc"]["anchor"])
         applied["drc_anchor"] = int(CONFIG["drc"]["anchor"])
     # Threshold intentionally not written — see CONFIG["drc"] comment.
 
-
-    if contrast_val == 0 and dr_ev is not None and float(dr_ev) < 6.0:
-        contrast_val = 10
-    if contrast_val > 0:
-        content = modify_pp3_value(content, "[Exposure]", "Contrast", str(contrast_val))
+    content = modify_pp3_value(content, "[Exposure]", "Contrast", str(contrast_val))
     applied["contrast"] = contrast_val
 
+    content = modify_pp3_value(content, "[HLRecovery]", "Enabled", "false")
     if over_pct > CONFIG["recovery"]["over_pct_min"]:
         hl_threshold = CONFIG["recovery"]["hl_threshold_high"] if over_pct > CONFIG["recovery"]["over_pct_high"] else CONFIG["recovery"]["hl_threshold_low"]
         content = modify_pp3_value(content, "[HLRecovery]", "Enabled", "true")
@@ -491,37 +549,36 @@ def optimize_pp3(base_pp3_path, output_pp3_path, params):
         applied["shadow_lift_amount"] = shadow_amount
         applied["shadow_highlights_amount"] = highlights_amount
 
-    templates_dir = Path(__file__).resolve().parent.parent / "templates"
-    selected_lens = determine_lens_profile(lens_model, templates_dir)
+    selected_lens = determine_lens_profile(
+        lens_model, profiles_dir, camera_profile.get("preferred_lcp")
+    )
     if selected_lens:
-        selected_lens_str = str(selected_lens)
         selected_lens_path = Path(selected_lens)
-        if selected_lens_path.suffix.lower() == ".lcp":
-            lcp_path = normalize_lcp_path(selected_lens_path.resolve())
-            lcp_lens_name = lens_model or selected_lens_path.name
-            content = modify_pp3_value(content, "[LensProfile]", "LcMode", "lcp")
-            content = modify_pp3_value(content, "[LensProfile]", "LCPFile", lcp_path)
-            content = modify_pp3_value(content, "[LensProfile]", "UseDistortion", "true")
-            content = modify_pp3_value(content, "[LensProfile]", "UseVignette", "true")
-            content = modify_pp3_value(content, "[LensProfile]", "UseCA", "true")
-            content = modify_pp3_value(content, "[LensProfile]", "LFCameraMake", "Sony")
-            content = modify_pp3_value(content, "[LensProfile]", "LFCameraModel", camera_model)
-            content = modify_pp3_value(content, "[LensProfile]", "LFLens", lcp_lens_name)
-            applied["lens_profile_applied"] = selected_lens_path.name
-            applied["lens_camera_model"] = camera_model
-        else:
-            content = modify_pp3_value(content, "[LensProfile]", "LcMode", "lfmanual")
-            content = modify_pp3_value(content, "[LensProfile]", "UseDistortion", "true")
-            content = modify_pp3_value(content, "[LensProfile]", "UseVignette", "true")
-            content = modify_pp3_value(content, "[LensProfile]", "UseCA", "true")
-            content = modify_pp3_value(content, "[LensProfile]", "LFCameraMake", "Sony")
-            content = modify_pp3_value(content, "[LensProfile]", "LFCameraModel", camera_model)
-            content = modify_pp3_value(content, "[LensProfile]", "LFLens", selected_lens_str)
-            applied["lens_profile_applied"] = selected_lens_str
-            applied["lens_camera_model"] = camera_model
+        lcp_path = normalize_lcp_path(selected_lens_path)
+        content = modify_pp3_value(content, "[LensProfile]", "LcMode", "lcp")
+        content = modify_pp3_value(content, "[LensProfile]", "LCPFile", lcp_path)
+        content = modify_pp3_value(content, "[LensProfile]", "UseDistortion", "true")
+        content = modify_pp3_value(content, "[LensProfile]", "UseVignette", "true")
+        content = modify_pp3_value(content, "[LensProfile]", "UseCA", "true")
+        content = modify_pp3_value(content, "[LensProfile]", "LFCameraMake", camera_make)
+        content = modify_pp3_value(content, "[LensProfile]", "LFCameraModel", camera_model)
+        content = modify_pp3_value(
+            content,
+            "[LensProfile]",
+            "LFLens",
+            lens_model or selected_lens_path.stem,
+        )
+        applied["lens_profile_applied"] = selected_lens_path.name
+        applied["lens_camera_model"] = camera_model
     else:
         content = modify_pp3_value(content, "[LensProfile]", "LcMode", "lfauto")
+        content = modify_pp3_value(content, "[LensProfile]", "UseDistortion", "true")
+        content = modify_pp3_value(content, "[LensProfile]", "UseVignette", "true")
+        content = modify_pp3_value(content, "[LensProfile]", "UseCA", "true")
+        content = modify_pp3_value(content, "[LensProfile]", "LFCameraMake", camera_make)
+        content = modify_pp3_value(content, "[LensProfile]", "LFCameraModel", camera_model)
         applied["lens_profile_applied"] = "lfauto"
+        applied["lens_camera_model"] = camera_model
 
     # Chromatic aberration correction — was OFF everywhere in the base
     # template (RAW CA=false, CACorrection Red/Blue=0, LensProfile

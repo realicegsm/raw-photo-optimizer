@@ -1,0 +1,3 @@
+numpy==2.4.4
+rawpy==0.28.0
+pyinstaller==6.22.3
